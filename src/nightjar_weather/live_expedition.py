@@ -1,0 +1,295 @@
+"""Read-only live Expedition acquisition.
+
+Nightjar can either connect to an Expedition TCP text stream or tail Expedition's
+sparse CSV log.  The source is never opened for writing and the worker has no
+commands capable of sending data back to Expedition.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import csv
+import json
+import math
+from pathlib import Path
+import socket
+import threading
+import time
+from typing import Callable
+
+from .expedition_log import derive_ground_relative_wind, excel_serial_to_datetime
+from .replay import REPLAY_FIELDS
+from .storage import Observation
+
+KNOTS_PER_MPS = 1.9438444924406
+
+
+def _number(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _latlon(value: str, hemisphere: str) -> float | None:
+    raw = _number(value)
+    if raw is None:
+        return None
+    degrees = int(raw // 100)
+    result = degrees + (raw - degrees * 100) / 60
+    return -result if hemisphere.upper() in ("S", "W") else result
+
+
+def _nmea_valid(line: str) -> bool:
+    if "*" not in line:
+        return True
+    body, supplied = line.lstrip("$").split("*", 1)
+    checksum = 0
+    for char in body:
+        checksum ^= ord(char)
+    try:
+        return checksum == int(supplied[:2], 16)
+    except ValueError:
+        return False
+
+
+def parse_live_line(line: str, state: dict) -> bool:
+    """Merge one NMEA/JSON/key-value line into a sparse live state."""
+    line = line.strip()
+    if not line:
+        return False
+    changed = False
+    if line.startswith("{"):
+        try:
+            values = json.loads(line)
+        except json.JSONDecodeError:
+            return False
+        aliases = {"latitude": "lat", "longitude": "lon", "true_wind_speed": "tws",
+                   "true_wind_direction": "twd", "true_wind_speed_gust": "tws_gust",
+                   "true_wind_direction_gust": "twd_gust", "wind_gust": "tws_gust",
+                   "tws gust": "tws_gust", "twd gust": "twd_gust",
+                   "current_rate": "drift", "current rate": "drift",
+                   "current_speed": "drift", "current_set": "set",
+                   "current set": "set", "set_deg": "set", "drift_kn": "drift",
+                   "heading": "hdg", "speed_over_ground": "sog",
+                   "course_over_ground": "cog"}
+        for key, value in values.items():
+            target = aliases.get(str(key).lower(), str(key).lower())
+            if target in {"lat", "lon", "tws", "twd", "tws_gust", "twd_gust",
+                          "set", "drift", "aws", "awa", "hdg", "sog", "cog"}:
+                number = _number(value)
+                if number is not None:
+                    state[target] = number; changed = True
+        stamp = values.get("utc") or values.get("timestamp")
+        if stamp:
+            try:
+                parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                state["utc"] = (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+            except ValueError:
+                pass
+        return changed
+    if not line.startswith("$"):
+        pairs = {}
+        for token in line.replace(";", ",").split(","):
+            if "=" in token:
+                key, value = token.split("=", 1); pairs[key.strip().lower()] = value.strip()
+        if pairs:
+            return parse_live_line(json.dumps(pairs), state)
+        return False
+    if not _nmea_valid(line):
+        return False
+    fields = line.split("*", 1)[0].split(",")
+    sentence = fields[0][-3:].upper()
+    try:
+        if sentence == "MWD" and len(fields) >= 7:
+            direction = _number(fields[1]); speed = _number(fields[5])
+            if direction is not None: state["twd"] = direction % 360; changed = True
+            if speed is not None: state["tws"] = speed; changed = True
+        elif sentence == "MWV" and len(fields) >= 6 and fields[5].upper() == "A":
+            angle, speed = _number(fields[1]), _number(fields[3])
+            if speed is not None:
+                unit = fields[4].upper(); speed = speed * (KNOTS_PER_MPS if unit == "M" else .5399568 if unit == "K" else 1)
+            if fields[2].upper() == "T":
+                if angle is not None: state["twd"] = angle % 360; changed = True
+                if speed is not None: state["tws"] = speed; changed = True
+            else:
+                if angle is not None: state["awa"] = angle; changed = True
+                if speed is not None: state["aws"] = speed; changed = True
+        elif sentence == "RMC" and len(fields) >= 9 and fields[2].upper() == "A":
+            lat, lon = _latlon(fields[3], fields[4]), _latlon(fields[5], fields[6])
+            if lat is not None and lon is not None: state.update(lat=lat, lon=lon); changed = True
+            sog, cog = _number(fields[7]), _number(fields[8])
+            if sog is not None: state["sog"] = sog
+            if cog is not None: state["cog"] = cog
+        elif sentence == "GGA" and len(fields) >= 7 and fields[6] != "0":
+            lat, lon = _latlon(fields[2], fields[3]), _latlon(fields[4], fields[5])
+            if lat is not None and lon is not None: state.update(lat=lat, lon=lon); changed = True
+        elif sentence == "HDT" and len(fields) >= 2:
+            value = _number(fields[1])
+            if value is not None: state["hdg"] = value % 360; changed = True
+        elif sentence == "VHW" and len(fields) >= 2:
+            value = _number(fields[1])
+            if value is not None: state["hdg"] = value % 360; changed = True
+    except (IndexError, ValueError):
+        return False
+    return changed
+
+
+def observation_from_state(state: dict, when: datetime | None = None) -> Observation | None:
+    lat, lon = state.get("lat"), state.get("lon")
+    if lat is None or lon is None:
+        return None
+    speed, direction, quality = state.get("tws"), state.get("twd"), "expedition-live"
+    if speed is None or direction is None:
+        derived = derive_ground_relative_wind(state)
+        if not derived.get("available"):
+            return None
+        speed, direction = derived["speed_kn"], derived["direction_deg"]
+        quality = f"expedition-live-{derived['method']}"
+    stamp = when or state.get("utc") or datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return Observation("Expedition", "EXPEDITION_BOAT", "Nightjar (live Expedition)",
+                       stamp.astimezone(timezone.utc).isoformat(), float(lat), float(lon),
+                       wind_speed_kn=float(speed), wind_direction_deg=float(direction) % 360,
+                       quality=quality)
+
+
+@dataclass
+class LiveStatus:
+    configured: bool = False
+    mode: str = "off"
+    state: str = "stopped"
+    connected: bool = False
+    last_message_at: str | None = None
+    last_observation_at: str | None = None
+    messages: int = 0
+    observations: int = 0
+    reconnects: int = 0
+    error: str | None = None
+
+
+class LiveExpedition:
+    def __init__(self, store, error_callback: Callable[[str, Exception], None] | None = None):
+        self.store = store
+        self.error_callback = error_callback
+        self.lock = threading.RLock()
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.config: dict = {"enabled": False, "mode": "off", "host": "127.0.0.1", "port": 0, "path": ""}
+        self.status = LiveStatus()
+        self.values: dict = {}
+
+    def public_status(self) -> dict:
+        with self.lock:
+            payload = dict(self.status.__dict__)
+            payload["config"] = {k: v for k, v in self.config.items() if k != "enabled" or True}
+            payload["values"] = {
+                key: (value.isoformat() if isinstance(value, datetime) else value)
+                for key, value in self.values.items()
+                if key in {"tws", "twd", "tws_gust", "twd_gust", "set", "drift",
+                           "lat", "lon", "sog", "cog", "hdg", "aws", "awa", "utc"}
+            }
+            payload["read_only"] = True
+            payload["notice"] = "Nightjar only reads the selected Expedition source; it never sends data or opens a log for writing."
+            return payload
+
+    def configure(self, config: dict) -> dict:
+        mode = str(config.get("mode", "off"))
+        if mode not in ("off", "tcp_client", "logfile"):
+            raise ValueError("Live Expedition mode must be off, tcp_client or logfile")
+        clean = {"enabled": bool(config.get("enabled", mode != "off")), "mode": mode,
+                 "host": str(config.get("host") or "127.0.0.1"),
+                 "port": int(config.get("port") or 0), "path": str(config.get("path") or "")}
+        if clean["enabled"] and mode == "tcp_client" and not (1 <= clean["port"] <= 65535):
+            raise ValueError("A TCP port from 1 to 65535 is required")
+        if clean["enabled"] and mode == "logfile" and not Path(clean["path"]).expanduser().is_file():
+            raise ValueError("The Expedition log file does not exist")
+        self.stop()
+        with self.lock:
+            self.config = clean
+            self.status = LiveStatus(configured=clean["enabled"], mode=mode,
+                                     state="starting" if clean["enabled"] else "stopped")
+        if clean["enabled"]:
+            self.stop_event.clear()
+            self.thread = threading.Thread(target=self._run, name="nightjar-expedition-live", daemon=True)
+            self.thread.start()
+        return self.public_status()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        thread = self.thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+        self.thread = None
+        with self.lock:
+            self.status.connected = False
+            if self.status.state != "error": self.status.state = "stopped"
+
+    def _record_line(self, line: str, when: datetime | None = None) -> None:
+        if not parse_live_line(line, self.values):
+            return
+        now = datetime.now(timezone.utc)
+        with self.lock:
+            self.status.messages += 1; self.status.last_message_at = now.isoformat()
+        observation = observation_from_state(self.values, when)
+        if observation:
+            self.store.add_observations([observation])
+            with self.lock:
+                self.status.observations += 1; self.status.last_observation_at = observation.observed_at
+
+    def _run(self) -> None:
+        try:
+            if self.config["mode"] == "tcp_client": self._run_tcp()
+            elif self.config["mode"] == "logfile": self._run_log()
+        except Exception as exc:
+            with self.lock:
+                self.status.state = "error"; self.status.error = str(exc); self.status.connected = False
+            if self.error_callback: self.error_callback("expedition-live", exc)
+
+    def _run_tcp(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                with socket.create_connection((self.config["host"], self.config["port"]), timeout=5) as sock:
+                    sock.settimeout(1)
+                    with self.lock:
+                        self.status.state = "connected"; self.status.connected = True; self.status.error = None
+                    buffer = b""
+                    while not self.stop_event.is_set():
+                        try: chunk = sock.recv(65536)
+                        except socket.timeout: continue
+                        if not chunk: raise ConnectionError("Expedition TCP stream closed")
+                        buffer += chunk
+                        while b"\n" in buffer:
+                            raw, buffer = buffer.split(b"\n", 1)
+                            self._record_line(raw.decode("utf-8", errors="replace"))
+            except Exception as exc:
+                with self.lock:
+                    self.status.connected = False; self.status.state = "reconnecting"; self.status.error = str(exc); self.status.reconnects += 1
+                if self.stop_event.wait(2): break
+
+    def _run_log(self) -> None:
+        path = Path(self.config["path"]).expanduser()
+        values: dict = {}
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            if not all(handle.readline() for _ in range(3)):
+                raise ValueError("Expedition log is missing its three header rows")
+            with self.lock:
+                self.status.state = "connected"; self.status.connected = True; self.status.error = None
+            while not self.stop_event.is_set():
+                position = handle.tell()
+                raw = handle.readline()
+                if not raw:
+                    handle.seek(position); self.stop_event.wait(.5); continue
+                row = next(csv.reader([raw]), [])
+                if len(row) % 2: row = row[:-1]
+                pairs = dict(zip(row[0::2], row[1::2]))
+                for field_id, name in REPLAY_FIELDS.items():
+                    value = _number(pairs.get(field_id))
+                    if value is not None: values[name] = value
+                if pairs.get("0"):
+                    try: values["utc"] = excel_serial_to_datetime(pairs["0"])
+                    except (ValueError, OverflowError): pass
+                self.values.update(values)
+                self._record_line(json.dumps({k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in values.items()}), values.get("utc"))

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Nightjar Weather</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">N</span><div><strong>Nightjar Weather</strong><small>Forecast × observation</small></div></div>
+    <div class="status-strip"><span id="serverStatus" class="pill ok">Local</span><span id="feedStatus" class="pill muted">Observation cache</span><span id="clock" class="clock"></span></div>
+    <div class="toolbar">
+      <button id="themeButton" class="icon" title="Switch day/night mode">◐</button>
+      <button id="reportButton" class="secondary">Save diagnostic</button>
+      <button id="stopButton" class="danger">Stop app</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="panel inventory-panel">
+      <div class="panel-title"><div><span class="eyebrow">FORECASTS</span><h2>Loaded GRIB2</h2></div><span id="fileCount" class="count">0</span></div>
+      <label id="dropZone" class="drop-zone" for="fileInput">
+        <input id="fileInput" type="file" accept=".grb,.grib,.grb2,.grib2,.txt" multiple>
+        <span class="drop-icon">＋</span><strong>Import forecast files</strong><small>Drop GRIB2 here or choose files</small>
+      </label>
+      <div class="folder-row"><input id="folderInput" placeholder="Optional watched GRIB folder path"><button id="scanButton">Scan</button></div>
+      <div id="fileList" class="file-list empty-state">No forecasts loaded.</div>
+      <details class="help-card"><summary>Supported in this build</summary><p>GRIB edition 2 on regular latitude/longitude grids using simple, complex-spatial, or IEEE packing. Unsupported fields remain listed with a warning.</p></details>
+    </aside>
+
+    <section class="map-column">
+      <div class="map-card">
+        <div class="map-head"><div><span class="eyebrow">OFFLINE OVERVIEW</span><h1>English Channel & Irish Sea</h1></div><div class="map-head-tools"><div class="map-legend"><span><i class="dot station-dot"></i>Observation</span><span><i class="line forecast-line"></i>GRIB area</span></div><div class="map-buttons" aria-label="Map controls"><button id="zoomIn" title="Zoom in">＋</button><button id="zoomOut" title="Zoom out">−</button><button id="resetMap" title="Reset map view">Reset</button><button id="fitForecast" title="Fit the selected forecast coverage" disabled>Fit selected</button></div></div></div>
+        <canvas id="map" aria-label="Offline map of forecast areas and weather stations"></canvas>
+        <div id="mapHint" class="map-hint">Select a forecast card or coverage outline.</div>
+        <div class="time-controls" aria-label="Forecast valid-time controls">
+          <div class="time-buttons"><button id="prevTime" title="Previous valid time" disabled>‹</button><button id="playTime" title="Play valid times" disabled>▶</button><button id="nextTime" title="Next valid time" disabled>›</button></div>
+          <div class="time-track"><div><strong id="selectedTime">No forecast selected</strong><span id="layerLabel">Select a forecast to enable valid-time data</span></div><input id="timeSlider" type="range" min="0" max="0" step="1" value="0" disabled aria-label="Forecast valid time"></div>
+        </div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head"><div><span class="eyebrow">SELECTED STATION</span><h2 id="chartTitle">Forecast versus measured wind</h2></div><select id="windowSelect" aria-label="Comparison window"><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option><option value="48" selected>48 hours</option></select></div>
+        <svg id="chart" viewBox="0 0 900 270" role="img" aria-label="Wind-speed comparison chart"></svg>
+        <div id="chartLegend" class="chart-legend"><span class="muted-copy">Select a station marker to compare wind speed.</span></div>
+      </div>
+    </section>
+
+    <aside class="panel observation-panel">
+      <div class="panel-title"><div><span class="eyebrow">OBSERVATIONS</span><h2>Station status</h2></div><button id="refreshButton" class="compact">Refresh</button></div>
+      <div id="observationNotice" class="notice">Cached readings remain available offline. Refresh checks each enabled Marine Institute and NDBC station independently.</div>
+      <div class="subsection-head"><span class="eyebrow">STATIONS &amp; PROVIDERS</span><small>Status controls</small></div>
+      <div id="stationControls" class="station-controls empty-state">Loading station catalogue…</div>
+      <details class="observation-summary" open><summary>Latest observation summary</summary>
+        <div id="stationList" class="station-list empty-state">No cached observations yet.</div>
+      </details>
+      <div class="settings-card">
+        <span class="eyebrow">COLLECTION</span>
+        <label>Refresh interval <div class="inline-control"><input id="refreshMinutes" type="number" min="1" max="120" value="5"><span>minutes</span></div></label>
+        <small>Collection runs only while this local app is open. Changes apply to the next cycle. Stop app ends it completely.</small>
+      </div>
+      <div id="activity" class="activity" aria-live="polite"></div>
+    </aside>
+  </main>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
