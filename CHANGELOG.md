@@ -1,3 +1,11 @@
+# v0.7.1 — local source selection and Expedition UDP (12 December 2026)
+- GRIB picker and native folder chooser; opt-in latest-run-only folder scan.
+- Read-only UDP listener added alongside TCP and log tail, preserving freshness measured from received messages.
+- Fixed Expedition source-form edits being reset during status polling.
+- Forecast Layers panel may be dragged, hidden and reopened; geometry is saved locally.
+- Compact icon toolbar reordered for forecast/live-weather/analysis/scoring workflows, with hover titles.
+- Live Expedition connection and Windows desktop dialogs remain subject to real-device acceptance tests.
+
 # v0.7.0 — multi-forecast layers and operational display controls (4 December 2026)
 - Separated Forecasts, Basemap, Log Replay and Expedition Sources into distinct windows while preserving the map-first startup.
 - Added concurrent multi-GRIB mapping with per-file, per-variable and per-visualisation selections; group visibility controls hide Wind, Current/Tide/Wave or Other forecasts without deleting them.

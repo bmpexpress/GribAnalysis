@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
+import ipaddress
 import json
 import math
 import mimetypes
@@ -356,14 +357,16 @@ class Application:
         result["scan_status"] = "replaced" if previous else "loaded"
         return result
 
-    def scan_folder(self, folder: str, task_id: str = "grib-scan") -> list[dict]:
+    def scan_folder(self, folder: str, task_id: str = "grib-scan",
+                    latest_only: bool = False) -> list[dict]:
         # v0.5.1 calls this path only from an explicit user request.  The lock
         # still protects against a double-click or two browser tabs starting the
         # same expensive scan concurrently.
         with self.scan_lock:
-            return self._scan_folder(folder, task_id)
+            return self._scan_folder(folder, task_id, latest_only)
 
-    def _scan_folder(self, folder: str, task_id: str = "grib-scan") -> list[dict]:
+    def _scan_folder(self, folder: str, task_id: str = "grib-scan",
+                     latest_only: bool = False) -> list[dict]:
         path = Path(folder).expanduser()
         try:
             if not path.is_dir():
@@ -402,6 +405,35 @@ class Application:
                     fingerprints[child] = future.result()
                 except Exception as exc:
                     fingerprints[child] = exc
+        # Decode just enough metadata to select the newest run per model. Older
+        # runs are not imported or placed in the active GRIB inventory.
+        skipped = []
+        if latest_only:
+            winners = {}
+            for child in candidates:
+                fingerprint = fingerprints[child]
+                if isinstance(fingerprint, Exception):
+                    continue  # Preserve the existing per-file error report below.
+                try:
+                    item = self._inspect_cached(child, fingerprint)
+                    current = winners.get(item.model)
+                    if current is None or (item.reference_time, child.name) > (current[0].reference_time, current[1].name):
+                        winners[item.model] = (item, child)
+                except Exception:
+                    continue  # Existing scan path reports invalid files.
+            selected = {child for _, child in winners.values()}
+            for child in candidates:
+                fingerprint = fingerprints[child]
+                if isinstance(fingerprint, Exception) or child in selected:
+                    continue
+                try:
+                    item = self._inspect_cached(child, fingerprint)
+                except Exception:
+                    continue
+                skipped.append({"name": child.name, "path": str(child.resolve()),
+                                "scan_status": "skipped_older_run", "model": item.model})
+            skipped_paths = {Path(x["path"]) for x in skipped}
+            candidates = [child for child in candidates if child.resolve() not in skipped_paths]
         for index, child in enumerate(candidates, 1):
             self._set_task(task_id, filename=child.name, completed=index - 1)
             try:
@@ -443,10 +475,11 @@ class Application:
                                   "error": str(exc), "previous_usable_retained": retained})
             finally:
                 self._set_task(task_id, completed=index)
+        summaries.extend(skipped)
         self.scan_results = summaries
         self._set_task(task_id, label="GRIB folder scan complete", filename="",
                        completed=len(candidates), total=len(candidates), state="complete",
-                       message=f"{len(summaries)} forecast files checked")
+                       message=f"{len(candidates)} forecast files checked; {len(skipped)} older runs skipped")
         return summaries
 
     @staticmethod
@@ -1308,7 +1341,25 @@ class Handler(BaseHTTPRequestHandler):
                     temp_path.unlink(missing_ok=True)
                 return self.json_response(result, HTTPStatus.CREATED)
             if parsed.path == "/api/scan":
-                return self.json_response(self.app.scan_folder(self.read_json().get("folder", "")))
+                body = self.read_json()
+                return self.json_response(self.app.scan_folder(body.get("folder", ""),
+                                                               latest_only=body.get("latest_only") is True))
+            if parsed.path == "/api/choose-folder":
+                # A native desktop picker can supply the local filesystem path;
+                # browsers themselves cannot disclose a selected folder path.
+                if not ipaddress.ip_address(self.client_address[0]).is_loopback:
+                    return self.error_response(PermissionError("Desktop folder selection is local-only"), HTTPStatus.FORBIDDEN)
+                import tkinter as tk
+                from tkinter import filedialog
+                root = tk.Tk()
+                try:
+                    root.withdraw()
+                    root.attributes("-topmost", True)
+                    folder = filedialog.askdirectory(parent=root, mustexist=True,
+                                                    title="Select a folder on this computer")
+                finally:
+                    root.destroy()
+                return self.json_response({"folder": folder or ""})
             if parsed.path == "/api/observations/refresh":
                 result = self.app.refresh_observations()
                 if result["outcome"] == "total_failure":

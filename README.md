@@ -4,7 +4,9 @@ Local-first browser application for importing GRIB2 forecasts, caching permitted
 
 This repository is the **v0.6.2 map-first analysis build**. It retains the v0.6.1 live Expedition and model-agreement capability, remains local-first and read-only toward Expedition, and opens with the map as the only full workspace surface. Blended/export GRIBs, routing validation, GRIB1 and decryption of Expedition's proprietary `grbenc01` packages are not implemented.
 
-## What works in v0.7.0
+## What works in v0.7.1
+
+The 0.7.1 intermediate release adds a system file picker for manual GRIB imports, a local-machine folder chooser for GRIBs/basemaps, a latest-run-per-model option for explicit folder scans, a receive-only UDP Expedition source mode, persistent unsaved Expedition source inputs, a movable/hideable Forecast Layers panel, and compact symbol shortcuts with tooltips. Onboard Expedition validation and Windows display checks remain outstanding.
 
 - Multiple forecast files/models can be mapped together. Each selected file has independent variable and visualisation checkboxes, so heatmap, contours, arrows and 5 kn wind barbs can be combined.
 - Heatmaps and contours interpolate the displayed surface between native GRIB nodes. Vector heatmaps interpolate U/V components before deriving speed.

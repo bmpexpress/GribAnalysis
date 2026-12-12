@@ -1,3 +1,9 @@
+# Nightjar Weather v0.7.1 release notes
+
+The intermediate update adds native GRIB folder browsing, a manual GRIB file picker, and an option to scan only the newest run per model. It also adds a receive-only UDP listener for Expedition (local bind address and port), prevents automatic status updates from resetting unsaved source fields, makes Forecast Layers draggable and hideable, and replaces long toolbar labels with icons and hover titles.
+
+A desktop folder chooser opens on the machine running the local Nightjar server; it may not work without an interactive desktop session. An Expedition UDP listener requires Expedition to transmit UDP datagrams to the configured machine/port; it does not perform a handshake or send data. Validate using real Expedition equipment before depending on the readings. The `grbenc01` encrypted UKV format remains unsupported.
+
 # Nightjar Weather v0.7.0 release notes
 
 ## Delivered

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Nightjar Weather</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">N</span><div><strong>Nightjar Weather</strong><small>Forecast × observation</small></div></div>
+    <div class="status-strip"><span id="serverStatus" class="pill ok">Local</span><button id="expeditionStatus" class="pill expedition-status" title="Open Expedition sources" hidden>Expedition off</button><span id="feedStatus" class="pill muted">Observation cache</span><span id="taskStatus" class="pill task-pill" hidden></span><span id="clock" class="clock"></span></div>
+    <div class="toolbar">
+      <button id="collapseInventory" class="secondary window-shortcut" data-window-target="forecastWindow" title="Forecasts" aria-label="Forecasts">▤</button>
+      <button class="secondary window-shortcut" data-window-target="liveWeatherWindow" title="Live Weather" aria-label="Live Weather">☁</button>
+      <button class="secondary window-shortcut" data-window-target="analysisWindow" title="Analysis" aria-label="Analysis">⌁</button>
+      <button id="openScoring" class="secondary" title="Scoring matrix" aria-label="Scoring matrix">▦</button>
+      <button class="secondary window-shortcut" data-window-target="stationWindow" title="Stations" aria-label="Stations">◎</button>
+      <button class="secondary window-shortcut" data-window-target="basemapWindow" title="Basemap" aria-label="Basemap">▧</button>
+      <details class="window-picker">
+        <summary class="icon" title="Open another workspace window">•••</summary>
+        <div class="window-picker-menu">
+           <button data-window-target="sourceWindow">Expedition sources</button>
+           <button data-window-target="meteogramWindow">Fixed Point Forecast</button>
+           <button data-window-target="replayWindow">Log Replay</button>
+           <button data-layer-panel-toggle>Show Forecast Layers</button>
+           <button data-window-target="settingsWindow">Settings / Diagnostics</button>
+        </div>
+      </details>
+      <button id="stopButton" class="danger utility-action">Stop app</button>
+    </div>
+  </header>
+
+  <main class="workspace" aria-label="Nightjar map workspace">
+    <section class="map-column">
+      <div class="map-card">
+        <div class="map-head"><div><span class="eyebrow">OFFLINE OVERVIEW</span><h1>English Channel & Irish Sea</h1></div><div class="map-head-tools"><div class="map-legend"><span><i class="dot station-dot"></i>Observation</span><span><i class="line forecast-line"></i>GRIB area</span></div><div class="map-buttons" aria-label="Map controls"><select id="presetSelect" title="Map preset"><option value="">Map preset</option></select><button id="zoomIn" title="Zoom in">＋</button><button id="zoomOut" title="Zoom out">−</button><button id="resetMap" title="Reset map view">Reset</button><button id="fitForecast" title="Fit the selected forecast coverage" disabled>Fit selected</button></div></div></div>
+        <section id="layerPanel" class="layer-panel minimized" aria-label="Forecast layer controls">
+          <header class="layer-panel-head"><div class="layer-drag-handle" title="Drag to move forecast layers"><span class="eyebrow">FORECAST LAYERS</span><strong>Models · variables · visualisations</strong></div><button id="hideLayerPanel" class="icon" title="Hide forecast layers" aria-label="Hide forecast layers">×</button><button id="toggleLayerPanel" class="icon" aria-expanded="false" title="Expand forecast layer controls">＋</button></header>
+          <div id="layerMenus" class="layer-toolbar"><span class="muted-copy">Select one or more forecasts to configure overlays.</span></div>
+        </section>
+        <div class="map-wrap"><canvas id="map" aria-label="Offline map of forecast areas and weather stations"></canvas><div id="pointerReadout" class="pointer-readout" hidden></div><div id="layerLegends" class="layer-legends" aria-label="Forecast layer scales"></div></div>
+        <div id="mapHint" class="map-hint">Select a forecast card or coverage outline.</div>
+        <div id="basemapAttribution" class="map-attribution"></div>
+        <div class="map-safety">WEATHER ANALYSIS ONLY · NOT FOR NAVIGATION</div>
+        <div class="time-controls" aria-label="Forecast valid-time controls">
+          <div class="time-buttons"><button id="prevTime" title="Previous valid time" disabled>‹</button><button id="playTime" title="Play valid times" disabled>▶</button><button id="nextTime" title="Next valid time" disabled>›</button></div>
+          <div class="time-track"><div><strong id="selectedTime">No forecast selected</strong><span id="layerLabel">Select a forecast to enable valid-time data</span></div><input id="timeSlider" type="range" min="0" max="0" step="1" value="0" disabled aria-label="Forecast valid time"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="forecastWindow" class="app-window forecast-window" role="dialog" aria-labelledby="forecastWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">FORECAST WORKSPACE</span><strong id="forecastWindowTitle">Forecasts</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div id="inventoryPanel" class="window-body panel inventory-panel">
+        <details id="gribDetails" class="panel-details" open><summary><span><span class="eyebrow">FORECASTS</span><b>Loaded GRIBs</b></span><span id="fileCount" class="count">0</span></summary>
+          <label id="dropZone" class="drop-zone" for="fileInput"><input id="fileInput" type="file" accept=".grb,.grib,.grb2,.grib2,.txt" multiple><span class="drop-icon">＋</span><strong>Choose GRIB files…</strong><small>Use the system file picker or drop multiple files</small></label>
+          <div class="folder-row"><input id="folderInput" aria-label="GRIB folder path" placeholder="Enter a preferred or replacement GRIB folder path"><button id="chooseGribFolder" title="Select a GRIB folder on the computer running Nightjar">Browse…</button><button id="scanButton">Scan now</button></div>
+          <label class="toggle-row latest-run-toggle"><input id="scanLatestOnly" type="checkbox"> When scanning, load only the latest run of each model</label><label class="toggle-row latest-run-toggle"><input id="latestRunOnly" type="checkbox"> Compare latest run per model only</label>
+           <fieldset class="group-visibility"><legend>Map groups</legend><label><input type="checkbox" data-category-visible="wind" checked> Wind</label><label><input type="checkbox" data-category-visible="marine" checked> Current / tide / wave</label><label><input type="checkbox" data-category-visible="other" checked> Other</label></fieldset>
+          <div id="gribFolderNotice" class="notice grib-folder-notice" role="status" hidden></div>
+          <div id="fileList" class="file-list empty-state">No forecasts loaded.</div>
+        </details>
+        <details class="help-card"><summary>Supported in this build</summary><p>GRIB edition 2 on regular latitude/longitude grids using simple, complex-spatial, or IEEE packing. Unsupported fields remain listed with a warning.</p></details>
+      </div>
+    </aside>
+
+    <aside id="basemapWindow" class="app-window basemap-window" role="dialog" aria-labelledby="basemapWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">MAP</span><strong id="basemapWindowTitle">Basemap</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body panel"><section class="basemap-settings standalone"><p>Optional downloaded KAP, PNG, JPEG or WebP imagery for weather analysis only — not for navigation.</p><label>Folder path<input id="basemapFolder" placeholder="C:\path\to\basemap"></label><button id="chooseBasemapFolder" class="compact">Browse…</button><button id="scanBasemap" class="compact">Scan folder</button><label class="toggle-row"><input id="basemapSelectAll" type="checkbox"> Select all charts intersecting the analysis area</label><label>Chart or image<select id="basemapSelect"></select></label><div class="bounds-grid" aria-label="Basemap geographic bounds"><label>West<input id="baseWest" type="number" step="0.01"></label><label>South<input id="baseSouth" type="number" step="0.01"></label><label>East<input id="baseEast" type="number" step="0.01"></label><label>North<input id="baseNorth" type="number" step="0.01"></label></div><label class="toggle-row"><input id="basemapEnabled" type="checkbox"> Use selected image</label><button id="saveBasemap" class="compact">Apply and crop to view</button><small id="basemapStatus">Natural Earth fallback active.</small><details class="basemap-diagnostics"><summary>Tile diagnostics</summary><pre id="basemapDiagnostics">No external chart index loaded.</pre></details></section></div>
+    </aside>
+
+    <aside id="sourceWindow" class="app-window source-window" role="dialog" aria-labelledby="sourceWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">READ-ONLY INPUTS</span><strong id="sourceWindowTitle">Expedition sources</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body panel"><details id="liveExpeditionDetails" class="panel-details expedition-live" open><summary><span><span class="eyebrow">LIVE INPUT</span><b>Expedition 12.11.17</b></span><span id="liveExpeditionBadge" class="compact-summary">Off</span></summary><p>Read-only. Nightjar can connect to an Expedition TCP text stream, listen for UDP datagrams, or tail its sparse CSV log; it never sends data or writes to the source.</p><label>Source mode<select id="liveExpeditionMode"><option value="off">Off</option><option value="tcp_client">TCP stream</option><option value="udp_listener">UDP listener (no handshake)</option><option value="logfile">Read-only log tail</option></select></label><div id="liveTcpSettings" class="live-source-grid"><label>Host / local UDP bind address<input id="liveExpeditionHost" value="127.0.0.1"></label><label>Port<input id="liveExpeditionPort" type="number" min="1" max="65535" placeholder="port required"></label></div><label id="liveLogSetting">Expedition log path<input id="liveExpeditionPath" placeholder="C:\path\to\Expedition\logfile.csv"></label><button id="saveLiveExpedition" class="compact">Apply live source</button><small id="liveExpeditionStatus">Live acquisition is off.</small><section class="expedition-readout" aria-label="Latest Expedition values"><div><span>TWD</span><strong id="expTwd">—</strong></div><div><span>TWD Gust</span><strong id="expTwdGust">—</strong></div><div><span>TWS</span><strong id="expTws">—</strong></div><div><span>TWS Gust</span><strong id="expTwsGust">—</strong></div><div><span>Current rate</span><strong id="expCurrentRate">—</strong></div><div><span>Current set</span><strong id="expCurrentSet">—</strong></div></section></details></div>
+    </aside>
+
+    <aside id="replayWindow" class="app-window replay-window" role="dialog" aria-labelledby="replayWindowTitle" hidden><header class="window-header window-drag-handle"><div><span class="eyebrow">READ-ONLY HISTORY</span><strong id="replayWindowTitle">Log Replay</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header><div class="window-body panel"><details id="replayDetails" class="panel-details replay-settings" open><summary><span><span class="eyebrow">LOG REPLAY</span><b>Copied boat log</b></span></summary><p>Read-only Expedition <code>logfile.csv</code> copy. No live Expedition, NavLink or instrument access.</p><label>Copied logfile path<input id="replayPath" placeholder="C:\path\to\copied\logfile.csv"></label><label>Replay start (UTC)<input id="replayStart" type="datetime-local" step="1"></label><button id="loadReplay" class="compact">Index / restore replay</button><small id="replayStatus">No copied boat log configured.</small><div class="replay-controls"><button id="replayPlay" disabled>▶</button><input id="replaySlider" type="range" min="0" max="0" value="0" disabled></div><div class="replay-options"><label>Playback speed<select id="replaySpeed"><option value="1">1×</option><option value="10">10×</option><option value="60" selected>60×</option><option value="300">300×</option><option value="900">900×</option></select></label><label>Jump to UTC<input id="replayJump" type="datetime-local" step="1"></label><button id="replayJumpButton" class="compact" disabled>Jump</button></div><div id="replayReadout" class="replay-readout"></div></details></div></aside>
+
+    <aside id="stationWindow" class="app-window station-window" role="dialog" aria-labelledby="stationWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">OBSERVATIONS</span><strong id="stationWindowTitle">Stations and refresh</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body panel">
+        <details id="stationStatusDetails" class="panel-details" open><summary><span><span class="eyebrow">OBSERVATIONS</span><b>Station status</b></span><span id="stationFreshness" class="compact-summary">Loading…</span></summary><div class="panel-title compact-title"><span></span><button id="refreshButton" class="compact">Refresh</button></div><div id="observationNotice" class="notice">Cached readings remain available offline. Refresh checks each enabled station independently.</div></details>
+        <details id="stationSelectionDetails" class="panel-details station-selection" open><summary><span><span class="eyebrow">STATION SELECTION</span><b>Providers and stations</b></span></summary><div class="station-filters"><input id="stationSearch" type="search" placeholder="Search stations"><select id="stationGroup"><option value="region">Group: region</option><option value="provider">Group: provider</option><option value="station_type">Group: type</option></select><select id="stationFreshnessFilter"><option value="all">All freshness</option><option value="live">Live</option><option value="stale">Stale/cached</option><option value="no_recent_data">No recent data</option><option value="feed_error">Feed error</option><option value="disabled">Disabled</option></select><select id="stationTypeFilter"><option value="all">All station types</option></select><select id="stationVariableFilter"><option value="all">All variables</option></select></div><div id="stationControls" class="station-controls empty-state">Loading station catalogue…</div></details>
+        <details class="panel-details collection-details" open><summary><span><span class="eyebrow">COLLECTION</span><b>Refresh settings</b></span></summary><div class="settings-card"><label>Refresh interval <div class="inline-control"><input id="refreshMinutes" type="number" min="1" max="120" value="5"><span>minutes</span></div></label><small>Collection runs only while this local app is open.</small></div><div id="activity" class="activity" aria-live="polite"></div></details>
+      </div>
+    </aside>
+
+    <section id="liveWeatherWindow" class="app-window live-weather-window" role="dialog" aria-labelledby="liveWeatherWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">LIVE OBSERVATIONS A–Z</span><strong id="liveWeatherWindowTitle">Live weather data</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body live-table-card"><div class="subsection-head"><span class="muted-copy">Select a row to open its comparison data.</span><button id="liveRefreshButton" class="compact">Refresh</button></div><div id="stationList" class="station-table-wrap empty-state">No cached observations yet.</div></div>
+    </section>
+
+    <section id="analysisWindow" class="app-window analysis-window" role="dialog" aria-labelledby="analysisWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">SELECTED LOCATION</span><strong id="analysisWindowTitle">Forecast comparison and scoring</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body chart-card">
+        <div class="chart-head"><div><h2 id="chartTitle">Forecast versus measured wind</h2><small id="chartTimezone" class="chart-timezone">Time axis: UTC</small></div><div class="comparison-controls"><select id="comparisonMode" aria-label="Comparison display"><option value="actual">Actual values</option><option value="ranking">Scoring matrix</option></select><select id="windowSelect" aria-label="Comparison window"><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24" selected>24 hours</option><option value="48">48 hours</option></select></div></div>
+        <div class="score-settings" title="Scores use only observation times shared by every eligible model. A component scores 100 at zero error and 0 at or above its selected limit."><strong>Scoring matrix limits</strong><label>MAE 0-score limit <input id="maeLimit" type="number" min="0.1" max="100" step="0.1" value="5"> kn</label><label>MAAE 0-score limit <input id="maaeLimit" type="number" min="1" max="180" step="1" value="45">°</label><span>100 = perfect · 0 = at/above limit · common samples only</span></div>
+        <section id="rankingPanel" class="ranking-panel" hidden></section>
+        <section class="plot-pane"><div class="plot-title-row"><h3 class="plot-subtitle">Wind speed <small>drag the Y-axis to rescale</small></h3><button id="chartScaleAuto" class="compact secondary" hidden>Auto scale</button></div><svg id="chart" viewBox="0 0 900 270" role="img" aria-label="Wind-speed comparison chart with draggable Y-axis"></svg><div id="chartLegend" class="chart-legend"><span class="muted-copy">Select a station marker or live-data row to compare wind speed.</span></div></section>
+        <section class="chart-region direction-region"><h3 class="plot-subtitle">True wind direction (circular)</h3><svg id="directionChart" viewBox="0 0 900 220" role="img" aria-label="Observed versus model true wind direction chart"></svg></section>
+        <div id="evidenceSummary" class="evidence-summary"><span class="muted-copy">Select a station to inspect matched evidence. Runs with 0% usable coverage are excluded from plots, legends and comparison results but remain in inventory.</span></div>
+      </div>
+    </section>
+
+    <section id="meteogramWindow" class="app-window meteogram-window" role="dialog" aria-labelledby="meteogramWindowTitle" hidden>
+      <header class="window-header window-drag-handle"><div><span class="eyebrow">FIXED-POINT FORECAST</span><strong id="meteogramWindowTitle">Fixed Point Forecast · <span id="meteogramPoint">click the map to pin a point</span></strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header>
+      <div class="window-body meteogram-body"><p>Wind speed and true wind direction use separate labelled axes (0–360°). Click an unoccupied map point to update.</p><svg id="meteogram" viewBox="0 0 900 300" role="img" aria-label="Forecast meteogram with separate wind speed and direction plots"></svg></div>
+    </section>
+
+    <aside id="settingsWindow" class="app-window settings-window" role="dialog" aria-labelledby="settingsWindowTitle" hidden><header class="window-header window-drag-handle"><div><span class="eyebrow">APPLICATION</span><strong id="settingsWindowTitle">Settings / Diagnostics</strong></div><button class="window-close icon" data-window-close title="Close window">×</button></header><div class="window-body panel settings-panel"><label>Display units<select id="unitsSelect" class="toolbar-select"><option value="nautical">kn · °C · hPa</option><option value="metric">m/s · °C · hPa</option></select></label><label>Display time zone<select id="timezoneSelect" class="toolbar-select"><option value="UTC">UTC</option><option value="Europe/London">UK local</option><option value="local">Computer local</option></select></label><button id="themeButton" class="secondary">Switch day / night mode</button><button id="reportButton" class="secondary">Save diagnostic</button><p class="muted-copy">Diagnostics are saved locally and redact configured source paths.</p></div></aside>
+  </main>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="chart_axis.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

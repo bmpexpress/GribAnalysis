@@ -1,6 +1,6 @@
 """Read-only live Expedition acquisition.
 
-Nightjar can either connect to an Expedition TCP text stream or tail Expedition's
+Nightjar can receive an Expedition TCP or UDP text stream or tail Expedition's
 sparse CSV log.  The source is never opened for writing and the worker has no
 commands capable of sending data back to Expedition.
 """
@@ -197,13 +197,13 @@ class LiveExpedition:
 
     def configure(self, config: dict) -> dict:
         mode = str(config.get("mode", "off"))
-        if mode not in ("off", "tcp_client", "logfile"):
-            raise ValueError("Live Expedition mode must be off, tcp_client or logfile")
+        if mode not in ("off", "tcp_client", "udp_listener", "logfile"):
+            raise ValueError("Live Expedition mode must be off, tcp_client, udp_listener or logfile")
         clean = {"enabled": bool(config.get("enabled", mode != "off")), "mode": mode,
                  "host": str(config.get("host") or "127.0.0.1"),
                  "port": int(config.get("port") or 0), "path": str(config.get("path") or "")}
-        if clean["enabled"] and mode == "tcp_client" and not (1 <= clean["port"] <= 65535):
-            raise ValueError("A TCP port from 1 to 65535 is required")
+        if clean["enabled"] and mode in ("tcp_client", "udp_listener") and not (1 <= clean["port"] <= 65535):
+            raise ValueError("A TCP/UDP port from 1 to 65535 is required")
         if clean["enabled"] and mode == "logfile" and not Path(clean["path"]).expanduser().is_file():
             raise ValueError("The Expedition log file does not exist")
         self.stop()
@@ -242,6 +242,7 @@ class LiveExpedition:
     def _run(self) -> None:
         try:
             if self.config["mode"] == "tcp_client": self._run_tcp()
+            elif self.config["mode"] == "udp_listener": self._run_udp()
             elif self.config["mode"] == "logfile": self._run_log()
         except Exception as exc:
             with self.lock:
@@ -267,6 +268,35 @@ class LiveExpedition:
             except Exception as exc:
                 with self.lock:
                     self.status.connected = False; self.status.state = "reconnecting"; self.status.error = str(exc); self.status.reconnects += 1
+                if self.stop_event.wait(2): break
+
+    def _run_udp(self) -> None:
+        """Listen passively for UDP datagrams; never transmit to Expedition.
+
+        The configured host is the *local bind address*, not a remote peer.
+        Bind failures retry; packets with multiple lines are parsed individually.
+        """
+        while not self.stop_event.is_set():
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind((self.config["host"], self.config["port"]))
+                    sock.settimeout(1)
+                    with self.lock:
+                        self.status.state = "listening"
+                        self.status.connected = True
+                        self.status.error = None
+                    while not self.stop_event.is_set():
+                        try: packet, _address = sock.recvfrom(65535)
+                        except socket.timeout: continue
+                        for line in packet.decode("utf-8", errors="replace").splitlines():
+                            self._record_line(line)
+            except OSError as exc:
+                with self.lock:
+                    self.status.state = "reconnecting"
+                    self.status.connected = False
+                    self.status.error = str(exc)
+                    self.status.reconnects += 1
                 if self.stop_event.wait(2): break
 
     def _run_log(self) -> None:

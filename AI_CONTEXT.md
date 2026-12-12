@@ -1,11 +1,14 @@
-# Current implementation context — v0.7.0
-- Runtime/package version: 0.7.0.
+# Current implementation context — v0.7.1
+- Runtime/package version: 0.7.1.
 - UI contract: map + valid-time control + compact toolbar at startup. Forecasts, Forecast Layers, Basemap, Live Weather, Comparison/Scoring, Fixed Point Forecast, Log Replay and Expedition Sources are separate floating windows/panels.
 - Multi-forecast contract: selected files are independent map overlays. Each model/variable can enable multiple visualisations concurrently. Group visibility is separate from include/exclude state.
 - Interpolation contract: scalar surfaces are interpolated only for display. Vector surfaces interpolate U/V and derive magnitude; never interpolate direction degrees directly.
 - Wind barbs use conventional 5/10/50 kn half/full/pennant increments.
-- Expedition freshness is based on `last_message_at`, not socket state. Missing Expedition source fields are not inferred. TCP port and onboard acceptance remain user-supplied gates.
+- Expedition freshness is based on `last_message_at`, not socket state. Missing Expedition source fields are not inferred. TCP/UDP port and onboard acceptance remain user-supplied gates.
 - The v0.6.2 cold-load `resizeFrame` regression remains covered: one declaration exists before any startup layout call.
+
+# v0.7.1 implementation note
+- Native folder dialogs select paths on the host running the HTTP server. UDP receives datagrams without sending or handshaking; it requires an inbound flow to the chosen local port. GUI controls retain unsaved Expedition entries during polling. Latest-only scan is an opt-in import filter, distinct from comparison-time run filtering. Forecast Layers can be hidden and reopened from the menu.
 
 # Historical implementation context — v0.6.2
 

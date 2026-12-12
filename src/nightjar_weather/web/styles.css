@@ -140,3 +140,9 @@ body.ranking-view .analysis-window .plot-pane,body.ranking-view .analysis-window
 .plot-title-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.plot-title-row .plot-subtitle small{font-weight:400;color:var(--muted);margin-left:5px}.plot-title-row button{padding:4px 8px}.analysis-window #chart{touch-action:none}.analysis-window #chart:hover{cursor:ns-resize}
 .meteogram-window{height:410px}.meteogram-body #meteogram{height:310px}.meteogram-body{overflow:hidden}
 @media(max-width:1100px){.expedition-status{max-width:230px;overflow:hidden;text-overflow:ellipsis}.layer-legends{max-width:48%}.layer-legend{grid-template-columns:10px auto}.layer-legend .legend-gradient,.layer-legend>span:last-child{display:none}}
+/* v0.7.1: symbol-only shortcuts, movable/hideable forecast layer controls. */
+.toolbar .window-shortcut,.toolbar #openScoring{display:inline-flex!important;align-items:center;justify-content:center;min-width:34px;width:34px;padding:6px;font-size:19px!important;line-height:1.1;text-align:center}
+.layer-panel[hidden]{display:none!important}
+.layer-drag-handle{cursor:move;touch-action:none;user-select:none;flex:1}
+.layer-panel-head{gap:5px}.layer-panel-head .icon{flex:none}
+@media(max-width:700px){.toolbar .window-shortcut{font-size:18px!important}.toolbar #openScoring{display:inline-block!important}.layer-drag-handle{cursor:default}}
