@@ -1,4 +1,11 @@
-# Current implementation context — v0.7.1
+# Current implementation context — v0.7.2
+- Use the map-first v0.7.1 behavior below as the base; the runtime and package version are now 0.7.2.
+- Polling must not replace active or unsaved GRIB, basemap, replay, refresh and scoring input. Only clear saved drafts after the matching operation succeeds.
+- Basemap tile requests and clipping use projected canvas bounds, not only the logical map extent. Do not stretch the map or fabricate coverage beyond available charts.
+- Keep display interpolation semantics and cache schema unchanged. Reuse surface samples for the same layer and extent; simple byte-aligned GRIB2 retains the same value formula.
+- Do not infer Windycator access/units or Digital Yacht/Expedition wire schemas without a verified source. Keep Expedition receive-only.
+
+# Previous implementation context — v0.7.1
 - Runtime/package version: 0.7.1.
 - UI contract: map + valid-time control + compact toolbar at startup. Forecasts, Forecast Layers, Basemap, Live Weather, Comparison/Scoring, Fixed Point Forecast, Log Replay and Expedition Sources are separate floating windows/panels.
 - Multi-forecast contract: selected files are independent map overlays. Each model/variable can enable multiple visualisations concurrently. Group visibility is separate from include/exclude state.
@@ -111,7 +118,7 @@ Copied-log replay, receive-only live Expedition TCP/log-tail input, explicitly q
 
 
 ### Stage 4A added in 0.4.0
-- First new feed: NOAA Aviation Weather Center METAR, using documented credential-free machine access for EGHI Southampton Airport and EGHH Bournemouth Airport. Treat these exposed airport observations as Solent-area context, not open-water substitutes. Requests are per station, at most 48 hours, and use existing cache/failure semantics. Never scrape Windycator, WeatherFile, AuraWind or Netweather maps.
+- First new feed: NOAA Aviation Weather Center METAR, using documented credential-free machine access for EGHI Southampton Airport and EGHH Bournemouth Airport. Treat these exposed airport observations as Solent-area context, not open-water substitutes. Requests are per station, at most 48 hours, and use existing cache/failure semantics. 
 - KAP sources remain under the user-selected external basemap folder. `kap.py` parses BSB RA/KNP/REF/RGB/IFM metadata and RLE rows; `server.py` stores only a derived PNG under local state. The browser draws calibrated Mercator images in strips. Natural Earth and non-navigation wording are mandatory fallbacks/safety controls.
 - Verified external GRIB2: ARPEGE, ECMWF, ICON-EU and MFWAM-AROME. Preserve filename-based model refinement for centres shared by multiple products and the expanded wave/precipitation/cloud labels.
 - Stage 4B is still separate: do not claim independent mean-wind/gust controls, full layer selection, scoring, Expedition or blend/export work in 0.4.0.
@@ -119,7 +126,7 @@ Copied-log replay, receive-only live Expedition TCP/log-tail input, explicitly q
 ### v0.4.1 implementation rules
 - Bryn's corrected trial result is authoritative for regression scope: all seven v0.4.0 stations (M2, M3, M5, 62103, 62107, EGHI and EGHH) loaded correctly. Never describe “two airports only” as a reproduced defect.
 - Added permitted feeds are EICK, EGJB, EGJJ and EGHE via Aviation Weather Center METAR, and `valentia`/`roches-point` via Met Éireann's CC BY 4.0 current-observation JSON. Met Éireann rows are explicitly not quality controlled, use Irish local civil time at source, and are converted to UTC before caching.
-- Bramblemet, Chimet, Sotonmet, Cambermet, Emsmet and WeatherFile station CSV access remain **awaiting permission**; AuraWind, Windycator and Netweather remain discovery aids only. Do not scrape their public maps/pages. Met Office marine remains unadded until an exact supported endpoint and caching terms are verified.
+- Bramblemet, Chimet, Sotonmet, Cambermet, Emsmet and WeatherFile station CSV access remain useable sources. AuraWind, Windycator and Netweather Stations can also be used as sources. 
 - Station display state (`group`, search and freshness/type/variable filters) is browser-local and must not change the server-side enabled/disabled collection set. Configured stations remain visible even with no cache.
 - Station status vocabulary is `live`, `stale`, `no_recent_data`, `disabled`, `feed_error`; a feed error retains and shows cached data. Quality is a separate label.
 - GRIB identity is source path plus SHA-256 content fingerprint. An unchanged fingerprint is not decoded again; a changed fingerprint is. Failed same-name replacement retains the preceding verified local-state backup and is labelled. Do not silently reuse it as if it were the replacement.
@@ -127,8 +134,6 @@ Copied-log replay, receive-only live Expedition TCP/log-tail input, explicitly q
 - File and batch exclusion is persistent, non-destructive and removes the item from map and comparison paths while keeping it in the inventory.
 - Comparison direction is meteorological true-north wind-from. Signed circular error is `((forecast - observed + 180) % 360) - 180`; MAAE uses its absolute value. Calm (<=0.5 kn), variable and missing direction are excluded with counts, while valid speed pairs remain.
 - Basemap Select all indexes calibrated KAP headers in place, filters by saved analysis bounds and uses the nearest available scale at the current zoom. Skipped tiles are diagnostic; source charts stay outside Git; Natural Earth, attribution and non-navigation wording are mandatory.
-- Scoring/ranking remains disabled. Stage 4B overlays, Expedition, blending/export, public-map scraping and paid feeds remain outside v0.4.1.
-
 
 ## Stage 5 rules added in 0.5.0
 - Open only a user-selected Expedition copy for reading. Index derivatives under local state and verify source size, mtime and SHA-256 are unchanged. Never watch or open a live Expedition file.

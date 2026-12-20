@@ -1,3 +1,15 @@
+# v0.7.3 requirements status
+- Read-only TCP/UDP format selector: existing Expedition/NMEA 0183 text, NMEA 2000 compact candump text (29-bit ID and hex), or Digital Yacht iKonvert/NavLink2 RAW !PDGY (Base64). No gateway commands, hardware CAN access, or source writes.
+- Decodes PGN 130306 wind, 129025 position, 129026 COG/SOG, 128267 depth below transducer and 127250 heading. Only a complete true-north wind frame with recent position is stored for comparison; apparent wind is kept separate. Depth uses metres; magnetic references are not relabelled as true.
+- Expedition native raw PGN framing and direct iKreate replay log compatibility are not verified; existing Expedition text/log support is unchanged. Multi-frame PGNs and other envelopes are out of scope. Use one trusted local gateway feed. Verify hardware integration before onboard use.
+- References: https://github.com/digitalyacht/NMEA2000-Simulator-App and https://github.com/digitalyacht/iKonvert; captured RAW envelope: https://github.com/canboat/canboat/discussions/286.
+
+# v0.7.2 requirements status
+- Settings edits survive polling until applied. Tests on the target browser are pending.
+- Calibrated basemaps can draw across the full visible canvas where local chart coverage exists; projection remains aspect-preserving. Real KAP coverage/visual checks are pending.
+- Optimize byte-aligned GRIB2 simple packing and repeated map rendering without changing formats or forecast values. Representative timing measurements are pending.
+- Windycator access and new Digital Yacht/Expedition input formats are not implemented; source contracts and representative fixtures are needed.
+
 # v0.7.0 implemented requirements
 - REL-070-01: runtime/package version and current records identify 0.7.0.
 - UI-070-01: startup contains map, time control and compact toolbar; tools are separate windows/panels.

@@ -1,3 +1,10 @@
+# v0.7.2 — settings, basemap coverage and rendering performance
+- Retain unsaved GRIB, basemap, replay, refresh and scoring inputs across polling.
+- Request and clip basemap tiles to the visible canvas without stretching the projection.
+- Reuse interpolated samples for the same forecast layer and viewport, coalesce drag redraws, and keep the backing canvas allocated between same-size frames.
+- Add fast paths for byte-aligned 8-, 16- and 32-bit simple GRIB2 packing; other widths and cache format are unchanged.
+- Windycator and new Digital Yacht/Expedition wire formats remain pending verified source specifications and fixtures. Device acceptance and performance benchmarks are pending.
+
 # v0.7.1 — local source selection and Expedition UDP (12 December 2026)
 - GRIB picker and native folder chooser; opt-in latest-run-only folder scan.
 - Read-only UDP listener added alongside TCP and log tail, preserving freshness measured from received messages.

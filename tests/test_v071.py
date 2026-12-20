@@ -1,5 +1,7 @@
 """Regression checks for the v0.7.1 update."""
+import base64
 import json
+import struct
 import socket
 import tempfile
 import time
@@ -9,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nightjar_weather.live_expedition import LiveExpedition
+from nightjar_weather.live_expedition import LiveExpedition, decode_n2k_line
 from nightjar_weather.server import Application
 
 
@@ -115,6 +117,54 @@ class V071Tests(unittest.TestCase):
             finally:
                 live.stop()
 
+
+class Nmea2000Tests(unittest.TestCase):
+    @staticmethod
+    def standard(pgn, payload):
+        return f"(1.0) can0 {(2 << 26) | (pgn << 8) | 35:08X}#{payload.hex()}"
+
+    def test_gateway_and_candump_decode_identical_position(self):
+        payload = struct.pack('<ii', 506000000, -11200000)
+        standard = self.standard(129025, payload)
+        yacht = '!PDGY,129025,2,35,255,481.706,' + base64.b64encode(payload).decode()
+        expected = decode_n2k_line(standard, 'n2k_standard')
+        self.assertEqual(expected, decode_n2k_line(yacht, 'n2k_digital_yacht'))
+        self.assertAlmostEqual(expected[1]['lat'], 50.6)
+        self.assertAlmostEqual(expected[1]['lon'], -1.12)
+        self.assertIsNone(decode_n2k_line(yacht, 'n2k_standard'))
+        self.assertIsNone(decode_n2k_line(yacht[:-1] + '*', 'n2k_digital_yacht'))
+
+    def test_wind_references_heading_course_and_depth(self):
+        def decode(pgn, payload):
+            return decode_n2k_line(self.standard(pgn, payload), 'n2k_standard')[1]
+        wind = struct.pack('<BHHBBB', 1, 1000, 15708, 0xFA, 255, 255)
+        apparent = decode(130306, wind)
+        self.assertAlmostEqual(apparent['aws'], 19.4384449244)
+        self.assertAlmostEqual(apparent['awa'], 90, places=2)
+        self.assertNotIn('twd', apparent)
+        self.assertEqual(decode(130306, wind[:5] + bytes([0xF9]) + wind[6:]), {})
+        self.assertEqual(decode(130306, bytes([255]) * 8), {})
+        heading = decode(127250, struct.pack('<BHHHB', 1, 15708, 0x7FFF, 0x7FFF, 0xFC))
+        self.assertAlmostEqual(heading['hdg'], 90, places=2)
+        course = decode(129026, struct.pack('<BBHHH', 1, 0xFC, 15708, 200, 0xFFFF))
+        self.assertAlmostEqual(course['cog'], 90, places=2)
+        self.assertAlmostEqual(course['sog'], 3.8876889849)
+        self.assertAlmostEqual(decode(128267, struct.pack('<BIhB', 1, 1250, 200, 255))['depth_m'], 12.5)
+
+    def test_only_fresh_position_and_true_north_wind_produce_observation(self):
+        store = MemoryStore()
+        live = LiveExpedition(store)
+        live.config['input_format'] = 'n2k_standard'
+        position = self.standard(129025, struct.pack('<ii', 506000000, -11200000))
+        wind = self.standard(130306, struct.pack('<BHHBBB', 1, 1000, 15708, 0xF8, 255, 255))
+        with patch('nightjar_weather.live_expedition.time.monotonic', side_effect=[100, 101, 102, 120]):
+            live._record_line(wind)
+            live._record_line(position)
+            live._record_line(wind)
+            live._record_line(wind)
+        self.assertEqual(len(store.items), 1)
+        self.assertEqual(store.items[0].quality, 'nmea2000-live-true-north')
+        self.assertTrue(live.public_status()['read_only'])
 
 if __name__ == '__main__':
     unittest.main()

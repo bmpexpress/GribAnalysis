@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import base64
+import binascii
 import csv
 import json
 import math
+import re
 from pathlib import Path
 import socket
 import threading
@@ -52,6 +55,88 @@ def _nmea_valid(line: str) -> bool:
         return checksum == int(supplied[:2], 16)
     except ValueError:
         return False
+
+
+# Single-frame PGNs only. The transport envelope is not part of NMEA 2000.
+_N2K_PGNS = {127250, 128267, 129025, 129026, 130306}
+_CAN_COMPACT = re.compile(r"(?:\(\d+(?:\.\d+)?\)\s+)?(?:[\w.-]+\s+)?([0-9A-Fa-f]{8})#([0-9A-Fa-f]{16})")
+
+
+def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
+    line = line.strip()
+    if len(line) > 160:
+        return None
+    if input_format == "n2k_standard":
+        match = _CAN_COMPACT.fullmatch(line)
+        if not match:
+            return None
+        can_id = int(match[1], 16)
+        if can_id > 0x1FFFFFFF:
+            return None
+        pgn = (can_id >> 8) & 0x3FFFF
+        if ((can_id >> 16) & 0xFF) < 240:
+            pgn &= 0x3FF00  # PDU1: destination is not part of the PGN.
+        return pgn, bytes.fromhex(match[2])
+    if input_format != "n2k_digital_yacht":
+        return None
+    parts = line.split(",")
+    if len(parts) != 7 or parts[0] != "!PDGY":
+        return None
+    _, pgn, priority, source, destination, timer, encoded = parts
+    if not all(re.fullmatch(r"[0-9]+", word) for word in (pgn, priority, source, destination)):
+        return None
+    pgn, priority, source, destination = map(int, (pgn, priority, source, destination))
+    if not (pgn in _N2K_PGNS and priority <= 7 and source <= 253 and destination == 255):
+        return None
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", timer):
+        return None
+    try:
+        payload = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    return (pgn, payload) if len(payload) == 8 else None
+
+
+def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
+    """Decode one supported single-frame PGN. Never treat magnetic/relative wind as true north."""
+    frame = _n2k_frame(line, input_format)
+    if frame is None:
+        return None
+    pgn, data = frame
+    if pgn not in _N2K_PGNS:
+        return None
+
+    def uint(offset, length, scale=1):
+        raw = int.from_bytes(data[offset:offset + length], "little")
+        return raw * scale if raw < (1 << (length * 8)) - 3 else None
+
+    def angle(offset):
+        value = uint(offset, 2, 0.0001)
+        return math.degrees(value) % 360 if value is not None and value <= 6.2832 else None
+
+    values = {}
+    if pgn == 129025:
+        lat = int.from_bytes(data[:4], "little", signed=True) * 1e-7
+        lon = int.from_bytes(data[4:], "little", signed=True) * 1e-7
+        if abs(lat) <= 90 and abs(lon) <= 180:
+            values = {"lat": lat, "lon": lon}
+    elif pgn == 129026:
+        values = {"sog": uint(4, 2, 0.01 * KNOTS_PER_MPS)}
+        if (data[1] & 3) == 0:
+            values["cog"] = angle(2)
+    elif pgn == 127250 and (data[7] & 3) == 0:
+        values = {"hdg": angle(1)}
+    elif pgn == 128267:
+        values = {"depth_m": uint(1, 4, 0.01)}  # Below transducer; no offset assumed.
+    elif pgn == 130306:
+        reference = data[5] & 7
+        if reference in (0, 2):
+            speed, direction = uint(1, 2, 0.01 * KNOTS_PER_MPS), angle(3)
+            if reference == 0:
+                values = {"tws": speed, "twd": direction}
+            else:
+                values = {"aws": speed, "awa": direction}
+    return pgn, {key: value for key, value in values.items() if value is not None}
 
 
 def parse_live_line(line: str, state: dict) -> bool:
@@ -177,9 +262,10 @@ class LiveExpedition:
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
-        self.config: dict = {"enabled": False, "mode": "off", "host": "127.0.0.1", "port": 0, "path": ""}
+        self.config: dict = {"enabled": False, "mode": "off", "host": "127.0.0.1", "port": 0, "path": "", "input_format": "legacy"}
         self.status = LiveStatus()
         self.values: dict = {}
+        self._pgn_position_at: float | None = None
 
     def public_status(self) -> dict:
         with self.lock:
@@ -189,7 +275,7 @@ class LiveExpedition:
                 key: (value.isoformat() if isinstance(value, datetime) else value)
                 for key, value in self.values.items()
                 if key in {"tws", "twd", "tws_gust", "twd_gust", "set", "drift",
-                           "lat", "lon", "sog", "cog", "hdg", "aws", "awa", "utc"}
+                           "lat", "lon", "sog", "cog", "hdg", "aws", "awa", "utc", "depth_m"}
             }
             payload["read_only"] = True
             payload["notice"] = "Nightjar only reads the selected Expedition source; it never sends data or opens a log for writing."
@@ -199,7 +285,12 @@ class LiveExpedition:
         mode = str(config.get("mode", "off"))
         if mode not in ("off", "tcp_client", "udp_listener", "logfile"):
             raise ValueError("Live Expedition mode must be off, tcp_client, udp_listener or logfile")
-        clean = {"enabled": bool(config.get("enabled", mode != "off")), "mode": mode,
+        input_format = str(config.get("input_format") or "legacy")
+        if input_format not in ("legacy", "n2k_standard", "n2k_digital_yacht"):
+            raise ValueError("Unsupported live input format")
+        if mode == "logfile" and input_format != "legacy":
+            raise ValueError("Expedition sparse CSV does not contain raw PGNs")
+        clean = {"input_format": input_format, "enabled": bool(config.get("enabled", mode != "off")), "mode": mode,
                  "host": str(config.get("host") or "127.0.0.1"),
                  "port": int(config.get("port") or 0), "path": str(config.get("path") or "")}
         if clean["enabled"] and mode in ("tcp_client", "udp_listener") and not (1 <= clean["port"] <= 65535):
@@ -208,6 +299,9 @@ class LiveExpedition:
             raise ValueError("The Expedition log file does not exist")
         self.stop()
         with self.lock:
+            if input_format != "legacy" or self.config.get("input_format") != "legacy":
+                self.values.clear()
+                self._pgn_position_at = None
             self.config = clean
             self.status = LiveStatus(configured=clean["enabled"], mode=mode,
                                      state="starting" if clean["enabled"] else "stopped")
@@ -228,12 +322,34 @@ class LiveExpedition:
             if self.status.state != "error": self.status.state = "stopped"
 
     def _record_line(self, line: str, when: datetime | None = None) -> None:
-        if not parse_live_line(line, self.values):
-            return
         now = datetime.now(timezone.utc)
         with self.lock:
+            input_format = self.config.get("input_format", "legacy")
+            if input_format == "legacy":
+                if not parse_live_line(line, self.values):
+                    return
+                observation = observation_from_state(self.values, when)
+            else:
+                decoded = decode_n2k_line(line, input_format)
+                if decoded is None:
+                    return
+                pgn, fields = decoded
+                tick = time.monotonic()
+                if pgn == 129025:
+                    self._pgn_position_at = tick if fields else None
+                if not fields:
+                    return
+                self.values.update(fields)
+                observation = None
+                # Store only a complete true-north wind reading from this frame,
+                # with a position received within 10 seconds. Other PGNs do not replay old wind.
+                if (pgn == 130306 and {"tws", "twd"} <= fields.keys()
+                        and self._pgn_position_at is not None and tick - self._pgn_position_at <= 10):
+                    position = {key: self.values[key] for key in ("lat", "lon")}
+                    observation = observation_from_state({**position, **fields}, now)
+                    if observation is not None:
+                        observation.quality = "nmea2000-live-true-north"
             self.status.messages += 1; self.status.last_message_at = now.isoformat()
-        observation = observation_from_state(self.values, when)
         if observation:
             self.store.add_observations([observation])
             with self.lock:
@@ -255,6 +371,9 @@ class LiveExpedition:
                 with socket.create_connection((self.config["host"], self.config["port"]), timeout=5) as sock:
                     sock.settimeout(1)
                     with self.lock:
+                        if self.config.get("input_format") != "legacy":
+                            self.values.clear()
+                            self._pgn_position_at = None
                         self.status.state = "connected"; self.status.connected = True; self.status.error = None
                     buffer = b""
                     while not self.stop_event.is_set():
@@ -283,6 +402,9 @@ class LiveExpedition:
                     sock.bind((self.config["host"], self.config["port"]))
                     sock.settimeout(1)
                     with self.lock:
+                        if self.config.get("input_format") != "legacy":
+                            self.values.clear()
+                            self._pgn_position_at = None
                         self.status.state = "listening"
                         self.status.connected = True
                         self.status.error = None

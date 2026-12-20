@@ -456,6 +456,15 @@ def _decode_simple(template: bytes, payload: bytes, count: int) -> list[float]:
         return [reference * (10 ** -decimal)] * count
     if len(payload) * 8 < count * bits:
         raise GribError("Packed data ended unexpectedly")
+    if bits in (8, 16, 32):
+        scale2, scale10 = 2 ** binary, 10 ** -decimal
+        code = {8: "B", 16: "H", 32: "I"}[bits]
+        if bits == 8:
+            packed = memoryview(payload)[:count]
+            return [(reference + value * scale2) * scale10 for value in packed]
+        packed_bytes = memoryview(payload)[:count * (bits // 8)]
+        return [(reference + value * scale2) * scale10
+                for (value,) in struct.iter_unpack(">" + code, packed_bytes)]
     values: list[float] = []
     byte_position = 0
     buffer = 0
