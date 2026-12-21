@@ -6,6 +6,7 @@ commands capable of sending data back to Expedition.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import base64
@@ -266,6 +267,9 @@ class LiveExpedition:
         self.status = LiveStatus()
         self.values: dict = {}
         self._pgn_position_at: float | None = None
+        self.raw_packets = deque(maxlen=30)
+        self.raw_received = 0
+        self.raw_rejected = 0
 
     def public_status(self) -> dict:
         with self.lock:
@@ -277,6 +281,8 @@ class LiveExpedition:
                 if key in {"tws", "twd", "tws_gust", "twd_gust", "set", "drift",
                            "lat", "lon", "sog", "cog", "hdg", "aws", "awa", "utc", "depth_m"}
             }
+            payload["raw_diagnostics"] = {"received": self.raw_received,
+                "unparsed_lines": self.raw_rejected, "recent": list(self.raw_packets)}
             payload["read_only"] = True
             payload["notice"] = "Nightjar only reads the selected Expedition source; it never sends data or opens a log for writing."
             return payload
@@ -303,6 +309,9 @@ class LiveExpedition:
                 self.values.clear()
                 self._pgn_position_at = None
             self.config = clean
+            self.raw_packets.clear()
+            self.raw_received = 0
+            self.raw_rejected = 0
             self.status = LiveStatus(configured=clean["enabled"], mode=mode,
                                      state="starting" if clean["enabled"] else "stopped")
         if clean["enabled"]:
@@ -411,8 +420,27 @@ class LiveExpedition:
                     while not self.stop_event.is_set():
                         try: packet, _address = sock.recvfrom(65535)
                         except socket.timeout: continue
-                        for line in packet.decode("utf-8", errors="replace").splitlines():
+                        # Capture bounded volatile UDP evidence before parsing.
+                        lines = packet.decode("utf-8", errors="replace").splitlines()
+                        with self.lock:
+                            self.raw_received += 1
+                            entry = {"utc": datetime.now(timezone.utc).isoformat(),
+                                     "source": f"{_address[0]}:{_address[1]}",
+                                     "bytes": len(packet),
+                                     "preview": packet[:256].decode("utf-8", errors="replace"),
+                                     "hex": packet[:64].hex(" "),
+                                     "truncated": len(packet) > 256,
+                                     "lines": len(lines), "parsed": 0}
+                            self.raw_packets.append(entry)
+                        for line in lines:
+                            with self.lock:
+                                before = self.status.messages
                             self._record_line(line)
+                            with self.lock:
+                                if self.status.messages > before:
+                                    entry["parsed"] += 1
+                                else:
+                                    self.raw_rejected += 1
             except OSError as exc:
                 with self.lock:
                     self.status.state = "reconnecting"

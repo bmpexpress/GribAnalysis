@@ -1,3 +1,9 @@
+## v0.7.4 - Raw UDP diagnostics
+- Expedition Sources includes a read-only raw UDP viewer with source IP:port, UTC receipt time, packet size, capped text and hex previews, and parsed-line counts.
+- UDP packet counts are independent of parsed messages. Unparsed lines are counted separately.
+- Last 30 packets only, held in memory; cleared on reconfiguration. UDP bind, decoder and storage logic unchanged.
+- Live Expedition hardware validation remains outstanding. No dependency changes.
+
 # v0.7.3 — read-only NMEA 2000 PGN input
 - Read-only TCP/UDP format selector: existing Expedition/NMEA 0183 text, NMEA 2000 compact candump text (29-bit ID and hex), or Digital Yacht iKonvert/NavLink2 RAW !PDGY (Base64). No gateway commands, hardware CAN access, or source writes.
 - Decodes PGN 130306 wind, 129025 position, 129026 COG/SOG, 128267 depth below transducer and 127250 heading. Only a complete true-north wind frame with recent position is stored for comparison; apparent wind is kept separate. Depth uses metres; magnetic references are not relabelled as true.
