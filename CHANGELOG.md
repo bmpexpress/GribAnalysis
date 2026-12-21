@@ -1,3 +1,9 @@
+### v0.7.6 - Expedition decoding diagnostics and relative wind
+- Decode PGN 128259 speed through water and 129291 true-north set/drift; retain raw diagnostics for unsupported proprietary PGNs.
+- Decode PGN 130306 true-boat-relative wind with a true-heading reference; water-relative wind is not mislabelled as ground wind.
+- Extend own-position validity to 60 seconds. Raw viewer omits HEX and provides clipboard copy.
+- Proprietary PGN 126720 manufacturer-specific payload decoding, multi-frame navigation PGNs and validated water-to-ground wind correction remain outstanding pending protocol evidence.
+
 ### v0.7.5 - Expedition position and four-field UDP envelope
 - Decode Expedition four-field !PDGY,PGN,255,Base64 messages alongside the existing seven-field format.
 - Support PGN 129025 and complete/reassembled PGN 129029 GNSS latitude/longitude as recent vessel position for wind observations.

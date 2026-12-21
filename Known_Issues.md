@@ -16,3 +16,8 @@
 - Verify whether Expedition emits PGN 129029 as a complete Base64 payload or as separate NMEA 2000 fast-packet CAN frames; fragmented frames are not yet reassembled.
 - AIS PGNs describe AIS targets and must not be used as own-vessel position without independently verified own MMSI/source identity.
 - Validate actual 129025/129029 position, true wind PGN 130306, freshness and stored observations onboard.
+
+### v0.7.6 unresolved integration
+- Decode Garmin/Expedition-specific PGN 126720 only after manufacturer/subprotocol and field mapping are verified from captures.
+- Add water-relative-to-ground wind vector conversion once heading, true-north set/drift and reference semantics are validated.
+- Extend complete PGN 129284 and 129301 navigation data parsing with separate waypoint and vessel-position fields; never substitute waypoint coordinates for boat position.

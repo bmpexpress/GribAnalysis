@@ -59,7 +59,7 @@ def _nmea_valid(line: str) -> bool:
 
 
 # Single-frame PGNs only. The transport envelope is not part of NMEA 2000.
-_N2K_PGNS = {127250, 128267, 129025, 129026, 129029, 130306}
+_N2K_PGNS = {127250, 128267, 129025, 129026, 129029, 129291, 128259, 130306}
 _CAN_COMPACT = re.compile(r"(?:\(\d+(?:\.\d+)?\)\s+)?(?:[\w.-]+\s+)?([0-9A-Fa-f]{8})#([0-9A-Fa-f]{16})")
 
 
@@ -146,6 +146,12 @@ def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
         lon = int.from_bytes(data[4:], "little", signed=True) * 1e-7
         if abs(lat) <= 90 and abs(lon) <= 180:
             values = {"lat": lat, "lon": lon}
+    elif pgn == 129291:
+        # Only true-north set reference is safe for vector calculations.
+        if (data[1] & 3) == 0:
+            values = {"set": angle(2), "drift": uint(4, 2, 0.01 * KNOTS_PER_MPS)}
+    elif pgn == 128259:
+        values = {"stw": uint(1, 2, 0.01 * KNOTS_PER_MPS)}
     elif pgn == 129026:
         values = {"sog": uint(4, 2, 0.01 * KNOTS_PER_MPS)}
         if (data[1] & 3) == 0:
@@ -156,12 +162,17 @@ def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
         values = {"depth_m": uint(1, 4, 0.01)}  # Below transducer; no offset assumed.
     elif pgn == 130306:
         reference = data[5] & 7
-        if reference in (0, 2):
+        if reference in (0, 2, 3, 4):
             speed, direction = uint(1, 2, 0.01 * KNOTS_PER_MPS), angle(3)
             if reference == 0:
                 values = {"tws": speed, "twd": direction}
-            else:
+            elif reference == 2:
                 values = {"aws": speed, "awa": direction}
+            else:
+                # True wind relative to vessel (3) or water (4).
+                # Preserve reference; no conversion without valid heading.
+                values = {"boat_tws": speed, "boat_twa": direction,
+                          "boat_wind_reference": reference}
     return pgn, {key: value for key, value in values.items() if value is not None}
 
 
@@ -374,11 +385,23 @@ class LiveExpedition:
                 if not fields:
                     return
                 self.values.update(fields)
+                if pgn == 130306 and fields.get("boat_wind_reference") in (3, 4):
+                    # True heading from PGN 127250, not magnetic heading.
+                    heading = self.values.get("hdg")
+                    if heading is not None and fields.get("boat_twa") is not None:
+                        fields = {"tws": fields["boat_tws"],
+                                  "twd": (heading + fields["boat_twa"]) % 360}
+                        # Water-relative wind (reference 4) must not be
+                        # stored as ground wind without vector correction.
+                        if self.values.get("boat_wind_reference") == 4:
+                            fields = {}
+                        else:
+                            self.values.update(fields)
                 observation = None
                 # Store only a complete true-north wind reading from this frame,
-                # with a position received within 10 seconds. Other PGNs do not replay old wind.
+                # with a position received within 60 seconds. Other PGNs do not replay old wind.
                 if (pgn == 130306 and {"tws", "twd"} <= fields.keys()
-                        and self._pgn_position_at is not None and tick - self._pgn_position_at <= 10):
+                        and self._pgn_position_at is not None and tick - self._pgn_position_at <= 60):
                     position = {key: self.values[key] for key in ("lat", "lon")}
                     observation = observation_from_state({**position, **fields}, now)
                     if observation is not None:
