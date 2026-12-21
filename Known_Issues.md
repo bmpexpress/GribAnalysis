@@ -11,3 +11,8 @@
 
 ## v0.7.4 diagnostic follow-up
 - Validate actual Expedition UDP payload format against selected parser and check complete wind/position observations using the new raw viewer.
+
+### v0.7.5 position validation gates
+- Verify whether Expedition emits PGN 129029 as a complete Base64 payload or as separate NMEA 2000 fast-packet CAN frames; fragmented frames are not yet reassembled.
+- AIS PGNs describe AIS targets and must not be used as own-vessel position without independently verified own MMSI/source identity.
+- Validate actual 129025/129029 position, true wind PGN 130306, freshness and stored observations onboard.

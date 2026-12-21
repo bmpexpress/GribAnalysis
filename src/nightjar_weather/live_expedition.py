@@ -59,13 +59,13 @@ def _nmea_valid(line: str) -> bool:
 
 
 # Single-frame PGNs only. The transport envelope is not part of NMEA 2000.
-_N2K_PGNS = {127250, 128267, 129025, 129026, 130306}
+_N2K_PGNS = {127250, 128267, 129025, 129026, 129029, 130306}
 _CAN_COMPACT = re.compile(r"(?:\(\d+(?:\.\d+)?\)\s+)?(?:[\w.-]+\s+)?([0-9A-Fa-f]{8})#([0-9A-Fa-f]{16})")
 
 
 def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
     line = line.strip()
-    if len(line) > 160:
+    if len(line) > 1024:
         return None
     if input_format == "n2k_standard":
         match = _CAN_COMPACT.fullmatch(line)
@@ -81,20 +81,37 @@ def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
     if input_format != "n2k_digital_yacht":
         return None
     parts = line.split(",")
-    if len(parts) != 7 or parts[0] != "!PDGY":
+    if parts[0] != "!PDGY":
         return None
-    _, pgn, priority, source, destination, timer, encoded = parts
-    if not all(re.fullmatch(r"[0-9]+", word) for word in (pgn, priority, source, destination)):
-        return None
-    pgn, priority, source, destination = map(int, (pgn, priority, source, destination))
-    if not (pgn in _N2K_PGNS and priority <= 7 and source <= 253 and destination == 255):
-        return None
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", timer):
+    if len(parts) == 4:
+        # Expedition UDP: !PDGY,PGN,destination,base64-payload
+        _, pgn_text, destination_text, encoded = parts
+        if not (pgn_text.isascii() and pgn_text.isdecimal()
+                and destination_text.isascii() and destination_text.isdecimal()):
+            return None
+        pgn, destination = int(pgn_text), int(destination_text)
+        if destination != 255 or pgn not in _N2K_PGNS:
+            return None
+    elif len(parts) == 7:
+        # Preserve the existing Digital Yacht seven-field envelope.
+        _, pgn_text, priority, source, destination, timer, encoded = parts
+        if not all(re.fullmatch(r"[0-9]+", word) for word in (pgn_text, priority, source, destination)):
+            return None
+        pgn, priority, source, destination = map(int, (pgn_text, priority, source, destination))
+        if not (pgn in _N2K_PGNS and priority <= 7 and source <= 253 and destination == 255):
+            return None
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", timer):
+            return None
+    else:
         return None
     try:
         payload = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error):
         return None
+    # 129029 is a multi-frame PGN. Accept only an already reassembled payload;
+    # never mistake an isolated eight-byte CAN fragment for a complete fix.
+    if pgn == 129029:
+        return (pgn, payload) if 43 <= len(payload) <= 223 else None
     return (pgn, payload) if len(payload) == 8 else None
 
 
@@ -107,6 +124,14 @@ def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
     if pgn not in _N2K_PGNS:
         return None
 
+    if pgn == 129029:
+        # SID(1), date(2), time(4), lat(8), lon(8): signed 1e-16 degrees.
+        lat_raw = int.from_bytes(data[7:15], "little", signed=True)
+        lon_raw = int.from_bytes(data[15:23], "little", signed=True)
+        if lat_raw in ((1 << 63)-1, -(1 << 63)) or lon_raw in ((1 << 63)-1, -(1 << 63)):
+            return pgn, {}
+        lat, lon = lat_raw * 1e-16, lon_raw * 1e-16
+        return pgn, {"lat": lat, "lon": lon} if abs(lat) <= 90 and abs(lon) <= 180 else {}
     def uint(offset, length, scale=1):
         raw = int.from_bytes(data[offset:offset + length], "little")
         return raw * scale if raw < (1 << (length * 8)) - 3 else None
@@ -344,7 +369,7 @@ class LiveExpedition:
                     return
                 pgn, fields = decoded
                 tick = time.monotonic()
-                if pgn == 129025:
+                if pgn in (129025, 129029):
                     self._pgn_position_at = tick if fields else None
                 if not fields:
                     return

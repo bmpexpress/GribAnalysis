@@ -1,3 +1,9 @@
+### v0.7.5 - Expedition position and four-field UDP envelope
+- Decode Expedition four-field !PDGY,PGN,255,Base64 messages alongside the existing seven-field format.
+- Support PGN 129025 and complete/reassembled PGN 129029 GNSS latitude/longitude as recent vessel position for wind observations.
+- Do not treat incomplete 129029 fast-packet fragments or AIS target positions as the vessel's position. Existing 10-second position freshness and wind storage safeguards remain.
+- No changes to existing UI, UDP receive configuration, observation schema or dependencies. Actual 129029 transport framing and onboard integration require testing.
+
 ## v0.7.4 - Raw UDP diagnostics
 - Expedition Sources includes a read-only raw UDP viewer with source IP:port, UTC receipt time, packet size, capped text and hex previews, and parsed-line counts.
 - UDP packet counts are independent of parsed messages. Unparsed lines are counted separately.

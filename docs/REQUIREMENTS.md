@@ -1,3 +1,9 @@
+# v0.7.5 requirements status
+- Four-field Expedition !PDGY envelope supported; original seven-field envelope retained.
+- PGN 129025 and complete PGN 129029 position accepted; fragmented 129029 frames and AIS own-vessel identity not yet supported.
+- Position must be recent (10 seconds) for true-north wind observations; other behaviour unchanged.
+- Target-device tests pending; no additional dependencies.
+
 # v0.7.3 requirements status
 - Read-only TCP/UDP format selector: existing Expedition/NMEA 0183 text, NMEA 2000 compact candump text (29-bit ID and hex), or Digital Yacht iKonvert/NavLink2 RAW !PDGY (Base64). No gateway commands, hardware CAN access, or source writes.
 - Decodes PGN 130306 wind, 129025 position, 129026 COG/SOG, 128267 depth below transducer and 127250 heading. Only a complete true-north wind frame with recent position is stored for comparison; apparent wind is kept separate. Depth uses metres; magnetic references are not relabelled as true.
