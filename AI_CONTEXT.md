@@ -9,6 +9,8 @@ This section takes precedence over the historical sections below.
 - Wind arrows point downwind. Vectors interpolate U and V, never degrees.
 - `live_expedition.py`: waypoint values use the `wp_` prefix and must never become boat position. `derived_ground_wind` is display only.
 - Expedition network format: `#boat,channel,value,...*XX`. The checksum is the XOR of every character before `*`, including `#`. Channel numbers match `REPLAY_FIELDS`. The direction reference is not stated in the messages, so the user chooses it.
+- **Boat wind is water wind.** TWS/TWD (channels 5 and 6) from the boat are relative to the water, not the ground. Forecasts are ground wind. Ground wind is GWD (channel 94) and GWS (channel 95), identified from a capture on 23 December 2026: water wind plus set and drift matched them within 0.02 kn and 0.1°. Never compare or score water wind against a forecast as if it were ground wind. v0.7.7 still stores TWS/TWD; see `Known_Issues.md`.
+- Expedition also sends lines beginning `E,` and `X,`. They are not boat data and are ignored.
 - Expedition input stays receive-only. Never write to Expedition files, database, configuration or connections. The GRIB folder is read-only. Do not try to open `.gre` files.
 - Rollback copies of the 0.7.6 files are in `.old/pre_0.7.7`.
 - Unresolved items are in `Known_Issues.md`.
