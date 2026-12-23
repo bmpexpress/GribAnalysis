@@ -8,6 +8,7 @@ This section takes precedence over the historical sections below.
 - `web/field_render.js`: pure functions for sampling, heatmap, contours, arrow lattice and axis labels; tested with Node. Draw from grid positions, never from screen positions.
 - Wind arrows point downwind. Vectors interpolate U and V, never degrees.
 - `live_expedition.py`: waypoint values use the `wp_` prefix and must never become boat position. `derived_ground_wind` is display only.
+- Expedition network format: `#boat,channel,value,...*XX`. The checksum is the XOR of every character before `*`, including `#`. Channel numbers match `REPLAY_FIELDS`. The direction reference is not stated in the messages, so the user chooses it.
 - Expedition input stays receive-only. Never write to Expedition files, database, configuration or connections. The GRIB folder is read-only. Do not try to open `.gre` files.
 - Rollback copies of the 0.7.6 files are in `.old/pre_0.7.7`.
 - Unresolved items are in `Known_Issues.md`.

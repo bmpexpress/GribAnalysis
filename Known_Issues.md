@@ -1,11 +1,11 @@
 # v0.7.7 known issues
 
 ## Needs evidence or access that is not available yet
-- **Expedition output format as a live input:** the general form is `#boat id,variable,value,...*XX`, but the checksum method and the network variable numbers have not been confirmed from a specification or a capture, so the option is not offered. A short raw capture from Live Boat Data would settle it.
+- **Expedition format, true or magnetic:** Expedition's messages do not say which reference their directions use. Compare heading or TWD with Expedition's own display, then choose the matching option. Only the "true" option is scored.
 - **PGN 126720 (Garmin/Expedition specific):** stays undecoded until the manufacturer, sub-protocol and field mapping are verified from captures.
 - **Derived ground wind:** shown in Live Boat Data for comparison only. It is not stored or scored until heading, set/drift and wind reference have been validated on board.
-- **Windycator (Ian Millard) stations:** no terms of use or documented data feed could be confirmed, so nothing is collected from the site.
-- **More buoys (Greenwich 62305, Sandettie 62304, E1 62050):** published through NDBC, but positions and live data could not be confirmed. Cefas WaveNet carries waves rather than wind, with licences that vary by record. No open wind feed was found for L4 or Trinity House.
+- **Windycator (Ian Millard) stations:** on 23 December 2026 windycator.com showed only a "Launching Soon" page with no station data, so there is nothing to collect. When it opens, its owner's permission is needed first.
+- **Other buoys:** Gascogne (62001) has no current NDBC data file. Cefas WaveNet carries waves rather than wind, with licences that vary by record. No open wind feed was found for L3, L4 or Trinity House beyond the lightships already included.
 - **Stations used by Expedition, SailFlow and Squid X:** the three source lists were not available for review. SailFlow stations are not added without a data agreement.
 
 ## Onboard and target-laptop checks still to do

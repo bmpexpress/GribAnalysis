@@ -1,7 +1,7 @@
 # v0.7.7 requirements status
-- Implemented: corrected GRIB decoding, background decode and cache, no raw copies, automatic removal of stale caches, UKV download, stable heatmap, zoom-dependent arrows and barbs, Now button, ribbon icons and loading symbol, chart loading state, axis rounding, Live Boat Data name, arrow direction, separate waypoint fields.
+- Implemented: corrected GRIB decoding, background decode and cache, no raw copies, automatic removal of stale caches, UKV download, stable heatmap, zoom-dependent arrows and barbs, Now button, ribbon icons and loading symbol, chart loading state, axis rounding, Live Boat Data name, arrow direction, separate waypoint fields, Expedition network format, ten more stations.
 - Implemented for display only: ground wind derived from water-relative or apparent wind.
-- Not implemented, with reasons in `Known_Issues.md`: Expedition output format, PGN 126720, Windycator and further stations.
+- Not implemented, with reasons in `Known_Issues.md`: PGN 126720, Windycator and the station lists of other products.
 - Position for true-north wind observations must be at most 60 seconds old.
 
 # v0.7.5 requirements status

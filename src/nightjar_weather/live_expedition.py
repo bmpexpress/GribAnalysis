@@ -318,6 +318,41 @@ def parse_live_line(line: str, state: dict) -> bool:
     return changed
 
 
+# Expedition does not say in its messages whether directions are true or
+# magnetic, so the user states which it is by choosing one of two formats.
+EXPEDITION_FORMATS = ("expedition_true", "expedition_magnetic")
+_EXPEDITION_FIELDS = {**{key: name for key, name in REPLAY_FIELDS.items() if key != "0"}, "17": "depth_m"}
+_DIRECTION_FIELDS = {"twd", "hdg", "cog", "set"}
+
+
+def decode_expedition_line(line: str, input_format: str) -> dict | None:
+    """Decode one ``#boat,channel,value,...*XX`` message of Expedition's own format.
+
+    The checksum covers the leading ``#``, unlike NMEA 0183. Only boat 0, the
+    own vessel, is read. Commands and other boats return ``None``. Magnetic
+    directions are left out because the app works in degrees true.
+    """
+    line = line.strip()
+    body, separator, supplied = line.rpartition("*")
+    if len(line) > 4096 or not separator or not body.startswith("#0,") or not re.fullmatch("[0-9A-Fa-f]{2}", supplied):
+        return None
+    checksum = 0
+    for byte in body.encode("utf-8"):
+        checksum ^= byte
+    if checksum != int(supplied, 16):
+        return None
+    parts = body.split(",")[1:]
+    values = {}
+    for channel, raw in zip(parts[0::2], parts[1::2]):
+        name, value = _EXPEDITION_FIELDS.get(channel.strip()), _number(raw)
+        if name is None or value is None or (input_format == "expedition_magnetic" and name in _DIRECTION_FIELDS):
+            continue
+        if (name == "lat" and abs(value) > 90) or (name == "lon" and abs(value) > 180):
+            continue
+        values[name] = value % 360 if name in _DIRECTION_FIELDS else value
+    return values
+
+
 def observation_from_state(state: dict, when: datetime | None = None) -> Observation | None:
     lat, lon = state.get("lat"), state.get("lon")
     if lat is None or lon is None:
@@ -391,9 +426,9 @@ class LiveExpedition:
         """Ground wind from current readings, for display only and never stored.
 
         The method and its inputs are returned so the value is always shown as a
-        derived one. Only NMEA 2000 input reports when each reading arrived.
+        derived one. The text and log inputs do not record when each reading arrived.
         """
-        if self.config.get("input_format") not in ("n2k_standard", "n2k_digital_yacht"):
+        if self.config.get("input_format") not in ("n2k_standard", "n2k_digital_yacht", "expedition_true"):
             return None
         now = time.monotonic()
         fresh = {key: value for key, value in self.values.items()
@@ -410,7 +445,7 @@ class LiveExpedition:
         if mode not in ("off", "tcp_client", "udp_listener", "logfile"):
             raise ValueError("Live Expedition mode must be off, tcp_client, udp_listener or logfile")
         input_format = str(config.get("input_format") or "legacy")
-        if input_format not in ("legacy", "n2k_standard", "n2k_digital_yacht"):
+        if input_format not in ("legacy", "n2k_standard", "n2k_digital_yacht", *EXPEDITION_FORMATS):
             raise ValueError("Unsupported live input format")
         if mode == "logfile" and input_format != "legacy":
             raise ValueError("Expedition sparse CSV does not contain raw PGNs")
@@ -456,6 +491,21 @@ class LiveExpedition:
                 if not parse_live_line(line, self.values):
                     return
                 observation = observation_from_state(self.values, when)
+            elif input_format in EXPEDITION_FORMATS:
+                fields = decode_expedition_line(line, input_format)
+                if not fields:
+                    return
+                tick = time.monotonic()
+                self.values.update(fields)
+                self._seen.update(dict.fromkeys(fields, tick))
+                observation = None
+                # Expedition sends a channel only when it changes, so a message
+                # may hold just one of speed and direction.
+                needed = ("tws", "twd", "lat", "lon")
+                if fields.keys() & {"tws", "twd"} and all(
+                        tick - self._seen.get(key, float("-inf")) <= 60 for key in needed):
+                    observation = observation_from_state({key: self.values[key] for key in needed}, now)
+                    observation.quality = "expedition-network-true-north"
             else:
                 decoded = decode_n2k_line(line, input_format, self._assembler)
                 if decoded is None:

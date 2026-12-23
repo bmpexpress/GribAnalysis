@@ -3,6 +3,7 @@
 - **Forecasts:** choose files or **Scan now**. Protected `.gre` files are skipped.
 - **Met Office UKV:** in Forecasts, choose the hours ahead and select **Download latest**. Tick the extra box for gust, pressure and temperature; the download is larger.
 - **Now:** moves the map to the forecast time nearest the present.
+- **Expedition format:** in Live Boat Data, choose whether Expedition sends directions as true or magnetic. Check by comparing with its own display. Only the "true" option is scored.
 - **Live Boat Data:** shows waypoint readings when they are received. Ground wind marked "derived, unvalidated" is for comparison only and is not scored.
 - **Weather analysis only. Not for navigation.**
 

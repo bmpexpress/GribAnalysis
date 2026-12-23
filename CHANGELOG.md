@@ -21,7 +21,11 @@
 - Every tool is an icon on the ribbon, with a loading symbol while work is running. "Local" is removed from the version.
 - "Expedition Sources" is now "Live Boat Data".
 - PGN 129284 and 129301 give waypoint readings under their own names, never as boat position. Multi-frame messages in candump input are joined.
+- Expedition's own network format (`#0,channel,value,...*XX`) can be selected, with directions sent as true or magnetic. Damaged messages, commands and other boats are ignored. With "magnetic", directions are neither shown nor scored.
 - Ground wind derived from water-relative or apparent wind is displayed as derived and unvalidated, and is not stored.
+
+#### Stations
+- Added Greenwich, Sandettie, E1 and Brittany (NDBC), and Alderney, Exeter, Newquay, Culdrose, Cherbourg and Brest airports (Aviation Weather Center).
 
 #### Dependencies and tests
 - New: `requirements.txt` with NumPy and h5py.

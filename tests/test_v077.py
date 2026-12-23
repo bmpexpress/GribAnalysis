@@ -14,7 +14,7 @@ from unittest import mock
 import nightjar_weather
 from nightjar_weather import grib2, grib_cache, server, ukv
 from nightjar_weather.grib2 import GribError, Grid, inspect_file
-from nightjar_weather.live_expedition import FastPacketAssembler, LiveExpedition, decode_n2k_line
+from nightjar_weather.live_expedition import FastPacketAssembler, LiveExpedition, decode_expedition_line, decode_n2k_line
 from nightjar_weather.server import Application
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -443,6 +443,46 @@ class BoatTests(unittest.TestCase):
         self.assertEqual(ground["method"], "true_wind_plus_current")
         self.assertAlmostEqual(ground["speed_kn"], 8 * 1.9438444924, places=2)
         store.add_observations.assert_not_called()
+
+
+class ExpeditionFormatTests(unittest.TestCase):
+    # Messages posted by a user on Expedition's forum, with their checksums.
+    BOAT = "#0,50,38.6,15,23.2,51,11.371,17,-0.2,1,11.728,13,42.7,2,118.5,3,10.42,18,-4.2*3C"
+    GPS = "#0,48,-27.83562,49,153.605404,41,1.4,39,1,43,12,44,0,45,13.81,46,0.01,47,3,146,45464.92426*0D"
+
+    @staticmethod
+    def message(body):
+        checksum = 0
+        for byte in body.encode():
+            checksum ^= byte
+        return f"{body}*{checksum:02X}"
+
+    def test_published_messages_decode(self):
+        self.assertEqual(decode_expedition_line(self.GPS, "expedition_true"), {"lat": -27.83562, "lon": 153.605404})
+        self.assertEqual(decode_expedition_line(self.BOAT + "\r\n", "expedition_true"),
+                         {"cog": 38.6, "sog": 11.371, "depth_m": -0.2, "hdg": 42.7, "awa": 118.5, "aws": 10.42})
+
+    def test_damaged_messages_commands_and_other_boats_are_ignored(self):
+        for line in (self.BOAT.replace("38.6", "38.7"), self.BOAT[:-3], "#L,P*13", self.message("#1,5,12"), ""):
+            self.assertIsNone(decode_expedition_line(line, "expedition_true"), line)
+
+    def run_live(self, input_format, *bodies):
+        store = mock.Mock()
+        live = LiveExpedition(store)
+        live.config["input_format"] = input_format
+        for body in bodies:
+            live._record_line(self.message(body))
+        return live, [call.args[0][0] for call in store.add_observations.call_args_list]
+
+    def test_wind_is_stored_only_with_a_position_and_true_directions(self):
+        wind, position = "#0,5,12.5,6,250", "#0,48,50.6,49,-1.3"
+        self.assertEqual(self.run_live("expedition_true", wind)[1], [])
+        _live, stored = self.run_live("expedition_true", position, wind, "#0,5,13")
+        self.assertEqual([(item.wind_speed_kn, item.wind_direction_deg) for item in stored], [(12.5, 250), (13, 250)])
+        live, stored = self.run_live("expedition_magnetic", position, wind)
+        self.assertEqual(stored, [])
+        self.assertNotIn("twd", live.values)
+        self.assertEqual(live.values["tws"], 12.5)
 
 
 class InterfaceTests(unittest.TestCase):

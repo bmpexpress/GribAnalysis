@@ -5,6 +5,7 @@ Earlier versions decoded some GRIB files wrongly, including files of the kind Ex
 - Forecasts load in the background and reopen quickly after a restart, without raw copies.
 - Met Office UKV can be downloaded from the Forecasts window.
 - The heatmap stays in place when the map moves, arrows point downwind and their number follows the zoom.
+- Ten more weather stations, and Expedition's own network format as a live input.
 - All tools are on the ribbon, with a loading symbol.
 - Install the new requirements once: `python -m pip install -r requirements.txt`.
 
