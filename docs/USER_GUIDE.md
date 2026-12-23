@@ -1,3 +1,12 @@
+# v0.7.8 quick guide
+- **Boat wind:** Expedition's TWS/TWD are over the water. Nightjar scores ground wind (GWD/GWS). In Expedition's Tx options, keep GWD, GWS, TWD, TWS, set, drift, heading, COG, SOG and position selected.
+- **Boat symbol:** solid red points along the true heading; white with a red outline points along COG.
+- **Calculated gust:** the highest ground wind of the last 10 minutes.
+- **Fixed Point Forecast:** tick **Map** for each forecast, then click an empty map point. Dots are forecast times; dotted lines join wider gaps.
+- **Overall agreement:** open the scoring matrix. No station needs to be selected. If no station is common to all forecasts, untick one that covers a different area.
+- **Remove a forecast:** select × beside it. The file is not deleted, and **Scan now** adds it again. A UKV download exists only in Nightjar and must be downloaded again.
+- **Stop connection:** in Live Boat Data for Expedition; in Stations or Live Weather for station updates.
+
 # v0.7.7 quick guide
 - **Ribbon:** hold the pointer over an icon for its name. The turning ring means data are loading; you can keep working.
 - **Forecasts:** choose files or **Scan now**. Protected `.gre` files are skipped.

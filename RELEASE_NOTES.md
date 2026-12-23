@@ -1,3 +1,15 @@
+# Nightjar Weather v0.7.8 release notes
+
+Boat scores from v0.7.7 and earlier compared wind over the water with forecast wind over the ground. They should not be relied on. v0.7.8 scores Expedition's ground wind and leaves the older boat readings out.
+
+- Charts use much less memory.
+- Fixed Point Forecast shows every mapped model, including currents.
+- Overall agreement for each forecast across all common stations.
+- Boat symbol pointing along the heading, and a calculated gust.
+- Buttons to stop the Expedition and station connections and to remove a forecast.
+
+No new requirements. The first view of each chart is slower while its tiles are made. See `CHANGELOG.md` and `Known_Issues.md`.
+
 # Nightjar Weather v0.7.7 release notes
 
 Earlier versions decoded some GRIB files wrongly, including files of the kind Expedition saves. Scan your files again, and do not rely on comparisons or scores made from them with v0.7.6 or earlier.

@@ -25,8 +25,8 @@ import webbrowser
 
 from . import __version__, grib_cache, ukv
 from .grib2 import GribError, GribFile, inspect_file, np
-from .kap import KapError, cached_png, inspect_kap
-from .live_expedition import LiveExpedition
+from .kap import KapError, cached_png, inspect_kap, open_tiles
+from .live_expedition import LiveExpedition, is_water_wind
 from .providers import STATION_CATALOG, fetch_observations, station_key
 from .replay import ReplayIndex
 from .storage import Store
@@ -146,6 +146,7 @@ class Application:
         self.lock = threading.RLock()
         self.scan_lock = threading.RLock()
         self.basemap_lock = threading.RLock()
+        self._chart_lock = threading.Lock()  # One chart is cut into tiles at a time.
         self.stop_event = threading.Event()
         self.tasks: dict[str, dict] = {}
         self._background_started = False
@@ -423,7 +424,7 @@ class Application:
         """Look up forecast wind along the boat's recent track before it is asked for."""
         try:
             rows = [row for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT")
-                    if row.get("wind_speed_kn") is not None]
+                    if row.get("wind_speed_kn") is not None and not is_water_wind(row)]
             with self.lock:
                 files = self._included_files()
             for _key, item in files:
@@ -678,11 +679,29 @@ class Application:
                 "layers": layers, "category": category,
                 "map_times": [value.isoformat() for value in getattr(item, "map_times", sorted(set(times)))],
                 "warnings": getattr(item, "warnings", [])[:8], "fingerprint": meta.get("fingerprint"),
-                "batch_id": batch_id, "included": included,
+                "batch_id": batch_id, "included": included, "source_kind": meta.get("source_kind"),
                 "imported_at": meta.get("imported_at"),
                 "timestamp_kind": meta.get("timestamp_kind", "Imported at"),
                 "replacement_error": meta.get("replacement_error"),
                 "previous_usable": bool(meta.get("previous_usable"))}
+
+    def remove_grib(self, forecast_id: str) -> dict:
+        """Take a forecast out of the app. The original file is never touched."""
+        with self.lock:
+            key = next((key for key in self.files if self._file_id(key) == forecast_id), None)
+            if key is None:
+                raise ValueError("Unknown GRIB")
+            name = self.file_meta.get(key, {}).get("source_name") or self.files[key].path.name
+            del self.files[key]
+            self._new_caches.discard((self.file_meta.pop(key, None) or {}).get("fingerprint"))
+            self._persist_grib_inventory()
+            excluded = self.store.get_setting("excluded_grib_paths", [])
+            if key in excluded:
+                self.store.set_setting("excluded_grib_paths", [path for path in excluded if path != key])
+        # Deletes only the app's own decoded copy. It can wait for a decode that
+        # is still running, so the page is not made to wait for it.
+        threading.Thread(target=self._prune_grib_cache, name="nightjar-prune", daemon=True).start()
+        return {"removed": name}
 
     def _included_files(self) -> list[tuple[str, GribFile]]:
         excluded_paths = set(self.store.get_setting("excluded_grib_paths", []))
@@ -781,6 +800,7 @@ class Application:
                 "stations": self.store.stations(), "last_observation_refresh": self.last_refresh,
                 "station_management": station_management, "station_summary": station_summary,
                 "refresh_minutes": int(self.store.get_setting("refresh_minutes", 5)),
+                "station_updates_enabled": self.station_updates_enabled(),
                 "observation_refresh_status": self.refresh_status,
                 "observation_refresh_details": self.refresh_details,
                 "observation_error": self.refresh_error, "errors": self.errors[-10:]}
@@ -951,7 +971,9 @@ class Application:
         status = self.basemap_status(include_tiles=True)
         if not status.get("select_all"):
             return {"tiles": [{"name": status["selected"], "bounds": status["bounds"],
-                               "projection": status["projection"], "scale": status.get("scale")}] if status.get("selected") else []}
+                               "projection": status["projection"], "scale": status.get("scale"),
+                               "format": status["format"], "width": status["width"],
+                               "height": status["height"]}] if status.get("selected") else []}
         west, south, east, north = bounds
         visible = [tile for tile in status.get("tiles", [])
                    if max(west, tile["bounds"][0]) < min(east, tile["bounds"][2])
@@ -1077,6 +1099,15 @@ class Application:
         _chart, rendered = cached_png(path, self.basemap_cache_dir)
         return rendered
 
+    def basemap_tile(self, name: str, level: int, x: int, y: int) -> bytes:
+        """One small PNG of a chart; the chart is cut into tiles on first use."""
+        path = self.basemap_path(name)
+        if path.suffix.lower() != ".kap":
+            raise ValueError("Only KAP charts are divided into tiles")
+        with self._chart_lock:
+            tiles = open_tiles(path, self.basemap_cache_dir)
+        return tiles.read(level, x, y)
+
     def replay_status(self) -> dict:
         source_path = self.store.get_setting("replay_source_path", "")
         source_id = self.store.get_setting("replay_source_id", "")
@@ -1187,6 +1218,9 @@ class Application:
                            "latest": boat, "last_attempt": None, "quality": boat.get("quality")})
         return output
 
+    def station_updates_enabled(self) -> bool:
+        return bool(self.store.get_setting("station_updates_enabled", True))
+
     def refresh_observations(self) -> dict:
         attempted_at = datetime.now(timezone.utc).isoformat()
         refresh = fetch_observations(self.enabled_station_keys())
@@ -1212,7 +1246,7 @@ class Application:
 
     def comparison(self, station_id: str, hours: int = 48,
                    now: datetime | None = None, mae_limit_kn: float = 5.0,
-                   maae_limit_deg: float = 45.0, overlap_only: bool = True) -> dict:
+                   maae_limit_deg: float = 20.0, overlap_only: bool = True) -> dict:
         hours = max(3, min(MAX_COMPARISON_HOURS, int(hours)))
         mae_limit_kn = max(0.1, min(100.0, float(mae_limit_kn)))
         maae_limit_deg = max(1.0, min(180.0, float(maae_limit_deg)))
@@ -1221,12 +1255,14 @@ class Application:
         matches = [station for station in STATION_CATALOG if station.station_id == station_id]
         if matches and all(station.key not in self.enabled_station_keys() for station in matches):
             raise ValueError("This station is disabled and excluded from comparison")
-        observations = self.store.latest(hours=hours, station_id=station_id, now=window_end)
+        stored = self.store.latest(hours=hours, station_id=station_id, now=window_end)
+        observations = [row for row in stored if not is_water_wind(row)]
         with self.lock:
             files = list(self._included_files())
         series: dict[str, list[dict]] = {}
         evidence: dict[str, dict] = {}
         exclusions: dict[str, int] = {"missing_observed_wind": 0,
+                                      "water_relative_wind": len(stored) - len(observations),
                                       "direction_calm": 0,
                                       "direction_variable_or_missing": 0}
         eligible_observations = [obs for obs in observations if obs.get("wind_speed_kn") is not None]
@@ -1379,6 +1415,41 @@ class Application:
                                           "maae_limit_deg": maae_limit_deg,
                                           "formula": "Each component is max(0, 100 × (1 − error/limit)); agreement is the mean of available speed and direction components."}}}
 
+    def overall_agreement(self, hours: int = 48, now: datetime | None = None,
+                          mae_limit_kn: float = 5.0, maae_limit_deg: float = 20.0) -> dict:
+        """Mean agreement of each forecast over the stations common to all of them.
+
+        Every station has the same weight. The boat is left out because it is not
+        a weather station.
+        """
+        now = now or datetime.now(timezone.utc)
+        enabled = self.enabled_station_keys()
+        scores: dict[str, dict[str, dict]] = {}
+        names = {}
+        for station in STATION_CATALOG:
+            if station.key not in enabled or station.station_id in names:
+                continue
+            names[station.station_id] = station.station_name
+            result = self.comparison(station.station_id, hours, now=now, mae_limit_kn=mae_limit_kn,
+                                     maae_limit_deg=maae_limit_deg)
+            for item in result["evidence"]["models"]:
+                if item["agreement_score"] is not None:
+                    scores.setdefault(item["series"], {})[station.station_id] = item
+        common = set.intersection(*(set(found) for found in scores.values())) if scores else set()
+
+        def mean(series: str, name: str) -> float | None:
+            values = [scores[series][station][name] for station in common
+                      if scores[series][station][name] is not None]
+            return round(sum(values) / len(values), 1) if values else None
+
+        models = [{"series": series, "model": next(iter(found.values()))["model"],
+                   "agreement": mean(series, "agreement_score"), "speed": mean(series, "speed_score"),
+                   "direction": mean(series, "direction_score"), "station_count": len(found)}
+                  for series, found in scores.items()]
+        models.sort(key=lambda item: (-(item["agreement"] or 0), item["series"]))
+        return {"hours": max(3, min(MAX_COMPARISON_HOURS, int(hours))), "models": models,
+                "common_stations": sorted(names[station] for station in common)}
+
     def report(self) -> Path:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         path = self.report_dir / f"nightjar-diagnostic-{stamp}.json"
@@ -1401,7 +1472,8 @@ class Application:
         # Delay the first call so startup remains instant and imported files are usable offline.
         while not self.stop_event.wait(int(self.store.get_setting("refresh_minutes", 5)) * 60):
             try:
-                self.refresh_observations()
+                if self.station_updates_enabled():
+                    self.refresh_observations()
             except Exception:
                 pass
             self._warm_boat_history()
@@ -1449,8 +1521,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response(self.app.comparison(
                     station, int(query.get("hours", ["48"])[0]),
                     mae_limit_kn=float(query.get("mae_limit", ["5"])[0]),
-                    maae_limit_deg=float(query.get("maae_limit", ["45"])[0]),
+                    maae_limit_deg=float(query.get("maae_limit", ["20"])[0]),
                     overlap_only=query.get("overlap_only", ["true"])[0].lower() != "false"))
+            if parsed.path == "/api/overall-agreement":
+                query = urllib.parse.parse_qs(parsed.query)
+                return self.json_response(self.app.overall_agreement(
+                    int(query.get("hours", ["48"])[0]),
+                    mae_limit_kn=float(query.get("mae_limit", ["5"])[0]),
+                    maae_limit_deg=float(query.get("maae_limit", ["20"])[0])))
             if parsed.path == "/api/replay":
                 query = urllib.parse.parse_qs(parsed.query)
                 return self.json_response(self.app.replay_timeline(
@@ -1461,6 +1539,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not name:
                     raise ValueError("name is required")
                 return self.serve_file(self.app.rendered_basemap_path(name), cache_control="no-cache")
+            if parsed.path == "/api/basemap-tile":
+                query = urllib.parse.parse_qs(parsed.query)
+                level, x, y = (int(query.get(key, ["-1"])[0]) for key in ("level", "x", "y"))
+                return self.bytes_response(self.app.basemap_tile(query.get("name", [""])[0], level, x, y),
+                                           "image/png", "no-store")
             if parsed.path == "/api/basemap-tiles":
                 query = urllib.parse.parse_qs(parsed.query)
                 bounds = [float(value) for value in query.get("bounds", [""])[0].split(",")]
@@ -1525,6 +1608,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json()
                 return self.json_response(self.app.scan_folder(body.get("folder", ""),
                                                                latest_only=body.get("latest_only") is True))
+            if parsed.path == "/api/grib/remove":
+                return self.json_response(self.app.remove_grib(str(self.read_json().get("id", ""))))
             if parsed.path == "/api/ukv":
                 body = self.read_json()
                 self.app.start_ukv_download(int(body.get("hours", 24)), body.get("extras") is True)
@@ -1560,6 +1645,8 @@ class Handler(BaseHTTPRequestHandler):
                 if "refresh_minutes" in body:
                     value = max(1, min(120, int(body["refresh_minutes"])))
                     self.app.store.set_setting("refresh_minutes", value)
+                if "station_updates_enabled" in body:
+                    self.app.store.set_setting("station_updates_enabled", body["station_updates_enabled"] is True)
                 if "station_enabled" in body:
                     change = body["station_enabled"]
                     key = station_key(str(change.get("provider", "")), str(change.get("station_id", "")))
@@ -1641,7 +1728,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.serve_file(path, cache_control="no-cache")
 
     def serve_file(self, path: Path, cache_control: str = "no-cache") -> None:
-        body = path.read_bytes(); mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.bytes_response(path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                            cache_control)
+
+    def bytes_response(self, body: bytes, mime: str, cache_control: str) -> None:
         self.send_response(HTTPStatus.OK); self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)

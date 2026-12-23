@@ -438,8 +438,9 @@ class BoatTests(unittest.TestCase):
                 (129291, struct.pack("<BBHHH", 1, 0xFC, 0, 200, 0xFFFF)),
                 (130306, struct.pack("<BHHBBB", 1, 1000, 0, 0xFC, 255, 255))):
             live._record_line(self.yacht(pgn, payload))
-        ground = live.public_status()["derived_ground_wind"]
+        ground = live.public_status()["ground_wind"]
         # 10 m/s from the north over water that itself moves north at 2 m/s.
+        self.assertFalse(ground["scored"])
         self.assertEqual(ground["method"], "true_wind_plus_current")
         self.assertAlmostEqual(ground["speed_kn"], 8 * 1.9438444924, places=2)
         store.add_observations.assert_not_called()
@@ -475,14 +476,14 @@ class ExpeditionFormatTests(unittest.TestCase):
         return live, [call.args[0][0] for call in store.add_observations.call_args_list]
 
     def test_wind_is_stored_only_with_a_position_and_true_directions(self):
-        wind, position = "#0,5,12.5,6,250", "#0,48,50.6,49,-1.3"
+        wind, position = "#0,95,12.5,94,250", "#0,48,50.6,49,-1.3"
         self.assertEqual(self.run_live("expedition_true", wind)[1], [])
-        _live, stored = self.run_live("expedition_true", position, wind, "#0,5,13")
+        _live, stored = self.run_live("expedition_true", position, wind, "#0,95,13")
         self.assertEqual([(item.wind_speed_kn, item.wind_direction_deg) for item in stored], [(12.5, 250), (13, 250)])
         live, stored = self.run_live("expedition_magnetic", position, wind)
         self.assertEqual(stored, [])
-        self.assertNotIn("twd", live.values)
-        self.assertEqual(live.values["tws"], 12.5)
+        self.assertNotIn("gwd", live.values)
+        self.assertEqual(live.values["gws"], 12.5)
 
 
 class InterfaceTests(unittest.TestCase):
@@ -492,11 +493,11 @@ class InterfaceTests(unittest.TestCase):
         cls.script = (WEB / "app.js").read_text(encoding="utf-8")
 
     def test_release_records_agree(self):
-        self.assertEqual(nightjar_weather.__version__, "0.7.7")
-        self.assertIn('version = "0.7.7"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        version = nightjar_weather.__version__
+        self.assertIn(f'version = "{version}"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         for name in ("README.md", "AI_CONTEXT.md", "CHANGELOG.md", "RELEASE_NOTES.md", "Known_Issues.md"):
             head = "\n".join((ROOT / name).read_text(encoding="utf-8").splitlines()[:12])
-            self.assertIn("0.7.7", head, name)
+            self.assertIn(version, head, name)
 
     def test_every_tool_is_on_the_ribbon(self):
         self.assertNotIn("window-picker", self.page)

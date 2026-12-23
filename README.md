@@ -2,7 +2,7 @@
 
 Local-first browser application for importing GRIB2 forecasts, caching permitted marine observations, showing both on an offline map, and comparing forecast wind with measured wind at a selected station.
 
-This is **v0.7.7**. It is read-only toward Expedition and opens with the map as the main workspace. It reads standard GRIB2 files, downloads Met Office UKV on request and compares forecasts with observations. Blended or exported GRIBs, routing validation, GRIB1 and protected `.gre` files are not supported. Weather analysis only; not for navigation.
+This is **v0.7.8**. It is read-only toward Expedition and opens with the map as the main workspace. It reads standard GRIB2 files, downloads Met Office UKV on request and compares forecasts with observations. Blended or exported GRIBs, routing validation, GRIB1 and protected `.gre` files are not supported. Weather analysis only; not for navigation.
 
 Install the requirements once with `python -m pip install -r requirements.txt`. The app also runs without them, but decoding is much slower and the UKV download is unavailable. See `CHANGELOG.md` for changes and `Known_Issues.md` for outstanding items.
 

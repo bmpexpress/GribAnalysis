@@ -1,3 +1,6 @@
+# v0.7.8 requirements status
+Everything requested in the v0.7.7 review is implemented. Checks on the Surface are listed in `TEST_PLAN.md`; open points are in `Known_Issues.md`.
+
 # v0.7.7 requirements status
 - Implemented: corrected GRIB decoding, background decode and cache, no raw copies, automatic removal of stale caches, UKV download, stable heatmap, zoom-dependent arrows and barbs, Now button, ribbon icons and loading symbol, chart loading state, axis rounding, Live Boat Data name, arrow direction, separate waypoint fields, Expedition network format, ten more stations.
 - Implemented for display only: ground wind derived from water-relative or apparent wind.

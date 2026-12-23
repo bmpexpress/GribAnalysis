@@ -6,15 +6,25 @@ cache so a normal browser canvas can display them without native libraries.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 import binascii
 import hashlib
+import json
 import math
 from pathlib import Path
 import re
 import struct
 import time
 import zlib
+
+try:
+    import numpy as np
+except ImportError:  # Tiles are then thinned instead of averaged.
+    np = None
+
+TILE_SIZE = 512
+_TILE_MAGIC = b"NJTILE01"
 
 
 class KapError(ValueError):
@@ -33,6 +43,11 @@ class KapChart:
     palette: dict[int, tuple[int, int, int]]
     binary_offset: int
     title: str
+
+    @property
+    def levels(self) -> int:
+        """Halvings until the whole chart fits in one tile, counting full size."""
+        return 1 + max(0, math.ceil(math.log2(max(self.width, self.height) / TILE_SIZE)))
 
     def public_dict(self) -> dict:
         return {
@@ -184,31 +199,177 @@ def decode_kap_png(path: str | Path) -> tuple[KapChart, bytes]:
     return chart, png
 
 
+def _png(width: int, height: int, colour_type: int, rows: bytes, palette: bytes = b"") -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, colour_type, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + (_chunk(b"PLTE", palette) if palette else b"") +
+            _chunk(b"IDAT", zlib.compress(rows, 6)) + _chunk(b"IEND", b""))
+
+
+def _source_key(source: Path) -> str:
+    stat = source.stat()
+    return hashlib.sha256(f"{source}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8")).hexdigest()[:24]
+
+
+def _replace(temporary: Path, destination: Path) -> None:
+    """Windows can briefly refuse to replace a file that a scanner has open."""
+    for attempt in range(6):
+        try:
+            temporary.replace(destination)
+            return
+        except PermissionError:
+            if attempt == 5:
+                temporary.unlink(missing_ok=True)
+                raise
+            time.sleep(.08 * (attempt + 1))
+
+
+class ChartTiles:
+    """Reads single PNG tiles from a chart's tile file."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        with path.open("rb") as handle:
+            if handle.read(8) != _TILE_MAGIC:
+                raise KapError("Chart tile file is not valid")
+            handle.seek(-8, 2)
+            handle.seek(struct.unpack(">Q", handle.read(8))[0])
+            self.index = json.loads(handle.read()[:-8])
+
+    def read(self, level: int, x: int, y: int) -> bytes:
+        entry = self.index.get(f"{level}/{x}/{y}")
+        if entry is None:
+            raise KapError("Chart tile does not exist")
+        with self.path.open("rb") as handle:
+            handle.seek(entry[0])
+            return handle.read(entry[1])
+
+
+def _averaged_levels(chart: KapChart, data: bytes, emit) -> None:
+    """Emit every level, each pixel being the mean of four in the level below."""
+    colours = np.full((256, 3), 255, np.uint8)
+    for index, colour in chart.palette.items():
+        colours[index] = colour
+    palette = colours.tobytes()
+    waiting: dict[int, list] = {}  # Rows of a level that do not yet fill a row of tiles.
+    tile_rows: dict[int, int] = {}
+
+    def add(level: int, band, last: bool) -> None:
+        held = waiting.setdefault(level, [])
+        if len(band):
+            held.append(band)
+        while sum(map(len, held)) >= TILE_SIZE or (last and held):
+            rows = np.concatenate(held) if len(held) > 1 else held[0]
+            held[:] = [rows[TILE_SIZE:]] if len(rows) > TILE_SIZE else []
+            rows = rows[:TILE_SIZE]
+            y = tile_rows.get(level, 0)
+            tile_rows[level] = y + 1
+            for x in range(math.ceil(rows.shape[1] / TILE_SIZE)):
+                part = rows[:, x * TILE_SIZE:(x + 1) * TILE_SIZE]
+                height, width = part.shape[:2]
+                lines = np.zeros((height, 1 + part[0].size), np.uint8)
+                lines[:, 1:] = part.reshape(height, -1)
+                emit(level, x, y, _png(width, height, 2 if level else 3, lines.tobytes(), b"" if level else palette))
+            if level < chart.levels - 1:
+                pixels = rows if level else colours[rows]
+                pixels = np.pad(pixels, ((0, height % 2), (0, rows.shape[1] % 2), (0, 0)), mode="edge").astype(np.uint16)
+                add(level + 1, ((pixels[::2, ::2] + pixels[1::2, ::2] + pixels[::2, 1::2] +
+                                 pixels[1::2, 1::2] + 2) // 4).astype(np.uint8), False)
+        if last and level < chart.levels - 1:
+            add(level + 1, (), True)
+
+    band = []
+    for row in _decode_rows(chart, data):
+        band.append(row)
+        if len(band) == TILE_SIZE:
+            add(0, np.frombuffer(b"".join(band), np.uint8).reshape(len(band), -1), False)
+            band = []
+    add(0, np.frombuffer(b"".join(band), np.uint8).reshape(len(band), chart.width) if band else (), True)
+
+
+def _thinned_levels(chart: KapChart, data: bytes, emit) -> None:
+    """Emit the same tiles without NumPy, by leaving out rows and columns."""
+    palette = b"".join(bytes(chart.palette.get(index, (255, 255, 255))) for index in range(256))
+    bands: list[list[bytes]] = [[] for _ in range(chart.levels)]
+    tile_rows = [0] * chart.levels
+
+    def flush(level: int) -> None:
+        rows, bands[level] = bands[level], []
+        for x in range(math.ceil(len(rows[0]) / TILE_SIZE)):
+            parts = [row[x * TILE_SIZE:(x + 1) * TILE_SIZE] for row in rows]
+            emit(level, x, tile_rows[level], _png(len(parts[0]), len(parts), 3,
+                                                  b"".join(b"\0" + part for part in parts), palette))
+        tile_rows[level] += 1
+
+    for number, row in enumerate(_decode_rows(chart, data)):
+        for level in range(chart.levels):
+            if number % (1 << level):
+                break
+            bands[level].append(row[::1 << level])
+            if len(bands[level]) == TILE_SIZE:
+                flush(level)
+    for level in range(chart.levels):
+        if bands[level]:
+            flush(level)
+
+
+_open_tiles: OrderedDict[Path, ChartTiles] = OrderedDict()
+
+
+def open_tiles(path: str | Path, cache_dir: str | Path) -> ChartTiles:
+    """Tiles of a chart at full size and at each halving, made on first use.
+
+    They are kept in one file in the app's own cache. The chart is only read.
+    Callers must not run this for the same cache folder at the same time.
+    """
+    source, cache_dir = Path(path).resolve(), Path(cache_dir)
+    key = _source_key(source)
+    destination = cache_dir / f"{key}.{'tiles' if np is not None else 'thin-tiles'}"
+    tiles = _open_tiles.pop(destination, None)
+    if tiles is None or not destination.is_file():
+        tiles = None
+        if destination.is_file():
+            try:
+                tiles = ChartTiles(destination)
+            except (OSError, ValueError, struct.error):
+                pass  # Damaged; it is made again below.
+        if tiles is None:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            chart, index = inspect_kap(source), {}
+            temporary = destination.with_suffix(".tmp")
+            try:
+                with temporary.open("wb") as handle:
+                    handle.write(_TILE_MAGIC)
+
+                    def emit(level: int, x: int, y: int, payload: bytes) -> None:
+                        index[f"{level}/{x}/{y}"] = (handle.tell(), len(payload))
+                        handle.write(payload)
+
+                    (_averaged_levels if np is not None else _thinned_levels)(chart, source.read_bytes(), emit)
+                    start = handle.tell()
+                    handle.write(json.dumps(index).encode() + struct.pack(">Q", start))
+                _replace(temporary, destination)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
+            # Whole-chart image made by versions up to 0.7.7.
+            (cache_dir / f"{key}.png").unlink(missing_ok=True)
+            tiles = ChartTiles(destination)
+    _open_tiles[destination] = tiles
+    while len(_open_tiles) > 64:
+        _open_tiles.popitem(last=False)
+    return tiles
+
+
 def cached_png(path: str | Path, cache_dir: str | Path) -> tuple[KapChart, Path]:
     """Return a deterministic local-state PNG cache for an external KAP chart."""
     source = Path(path).resolve()
-    stat = source.stat()
-    fingerprint = hashlib.sha256(
-        f"{source}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8")
-    ).hexdigest()[:24]
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    destination = cache_dir / f"{fingerprint}.png"
+    destination = cache_dir / f"{_source_key(source)}.png"
     chart = inspect_kap(source)
     if not destination.exists():
         _, payload = decode_kap_png(source)
         temporary = destination.with_suffix(".tmp")
         temporary.write_bytes(payload)
-        last = None
-        for attempt in range(6):
-            try:
-                temporary.replace(destination)
-                last = None
-                break
-            except PermissionError as exc:
-                last = exc
-                time.sleep(.08 * (attempt + 1))
-        if last is not None:
-            temporary.unlink(missing_ok=True)
-            raise last
+        _replace(temporary, destination)
     return chart, destination

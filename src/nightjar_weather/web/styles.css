@@ -156,3 +156,9 @@ body.ranking-view .analysis-window .plot-pane,body.ranking-view .analysis-window
 .ukv-download select{padding:4px}.ukv-download small{flex-basis:100%}
 @media(max-width:1300px){.toolbar #stopButton span{display:none}}
 @media(max-width:700px){.toolbar{gap:2px;overflow-x:auto;flex:0 1 auto}.brand>div{display:none}}
+/* v0.7.8: fixed point panels, removal and stop buttons. */
+.meteogram-body{position:relative;overflow:auto}.meteogram-body #meteogram{height:120px}#meteogram .gridline{stroke:var(--line);stroke-width:1}#meteogram .axislabel{fill:var(--muted);font:10px Segoe UI}#meteogram .paneltitle{fill:var(--ink);font:600 11px Segoe UI}#meteogram .nowline{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 3}#meteogram .timeline{stroke:var(--accent);stroke-width:1.5}
+.pointer-readout .model-dot,.ranking-table .model-dot{display:inline-block;margin-right:4px;vertical-align:baseline}.meteogram-body .pointer-readout{width:300px;max-width:300px}
+.file-item.compact{grid-template-columns:18px 42px minmax(0,1fr) 24px}.remove-grib{align-self:center;padding:2px 6px;color:var(--muted)}.remove-grib:hover{color:var(--danger)}
+.button-pair{display:flex;gap:6px}
+.file-item.compact .remove-grib{width:24px;min-width:0;height:24px;padding:0;border:0;background:transparent;font-size:15px}#overallPanel .ranking-table th:first-child,#overallPanel .ranking-table td:first-child{text-align:left}#overallPanel .ranking-table th:nth-child(2),#overallPanel .ranking-table td:nth-child(2){text-align:right}

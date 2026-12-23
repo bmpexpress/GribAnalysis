@@ -1,3 +1,8 @@
+# v0.7.8 architecture delta
+- New endpoints: `GET /api/basemap-tile`, `GET /api/overall-agreement`, `POST /api/grib/remove`. New setting: `station_updates_enabled`.
+- New page modules: `basemap_tiles.js` and `point_chart.js`.
+- Chart tiles are made on first use, one chart at a time, and kept in `basemap-cache`. The whole-chart image made by earlier versions is deleted when its tiles are ready.
+
 # v0.7.7 architecture delta
 - Scan reads headers only; one background worker decodes and writes `grib-cache/v4-*.njwx`; the map, comparison and meteogram read single fields through a shared 256 MB memory cache.
 - The browser asks for the visible part of a forecast as a grid and draws heatmap, contours and arrows from it (`web/field_render.js`).

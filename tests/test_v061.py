@@ -15,13 +15,16 @@ class V061Tests(unittest.TestCase):
         state = {}
         self.assertTrue(parse_live_line("$GPRMC,120000,A,5030.000,N,00120.000,W,6.2,090.0,041226,,,A", state))
         self.assertTrue(parse_live_line("$WIMWD,240.0,T,0.0,M,12.0,N,6.2,M", state))
+        # Expedition's wind is relative to the water, so it is not used without the current.
+        self.assertIsNone(observation_from_state(state))
+        state.update(set=60, drift=2)
         observation = observation_from_state(state, datetime(2026, 12, 4, 12, tzinfo=timezone.utc))
         self.assertIsNotNone(observation)
         self.assertEqual(observation.station_id, "EXPEDITION_BOAT")
         self.assertAlmostEqual(observation.latitude, 50.5)
         self.assertAlmostEqual(observation.longitude, -1.333333, places=5)
-        self.assertEqual(observation.wind_speed_kn, 12.0)
-        self.assertEqual(observation.wind_direction_deg, 240.0)
+        self.assertAlmostEqual(observation.wind_speed_kn, 14.0)
+        self.assertAlmostEqual(observation.wind_direction_deg, 240.0)
 
     def test_overlap_ranking_uses_only_shared_observation_times(self):
         with TemporaryDirectory() as tmp:

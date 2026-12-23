@@ -46,11 +46,6 @@ class V070Tests(unittest.TestCase):
         self.assertIn('while(remaining>=10)', self.script)
         self.assertIn('if(remaining>=5)', self.script)
 
-    def test_fixed_point_forecast_has_direction_axis(self):
-        self.assertIn('0–360°', self.page)
-        self.assertIn('row.values.wind?.direction_deg', self.script)
-        self.assertIn('[0,90,180,270,360]', self.script)
-
     def test_live_refresh_and_draggable_scale(self):
         self.assertIn('id="liveRefreshButton"', self.page)
         self.assertIn('id="chartScaleAuto"', self.page)

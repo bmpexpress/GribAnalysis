@@ -1,3 +1,29 @@
+### v0.7.8 - Ground wind, chart memory, fixed point forecast and overall agreement
+**Correction to earlier results:** up to v0.7.7 the boat's TWS/TWD, which are relative to the water, were scored against forecast ground wind. Boat scores from those versions should not be relied on. Those readings are kept but are now left out of comparisons.
+
+#### Boat data
+- Expedition's ground wind, GWD and GWS (channels 94 and 95), is stored and scored. If it is not received, water wind plus current is used. In the Expedition format, wind worked out from apparent wind is shown but not scored.
+- The same rule applies to the text and log inputs: without ground wind or the means to work it out, no boat wind is stored. An NMEA 0183 MWV true wind angle is now added to the heading instead of being taken as a direction.
+- Gust is calculated as the highest ground wind of the last 10 minutes when Expedition sends none. It is labelled as calculated and is not scored.
+- The boat is drawn as a hull pointing along its true heading: solid red for heading, white with a red outline for COG, and a circle when neither is known. Log replay uses the same symbol.
+- **Stop connection** ends the Expedition input and keeps its settings.
+
+#### Map
+- KAP charts are sent as 512-pixel tiles at the size needed on screen. Tiles stay loaded while the map moves, and the total kept is limited to about 160 MB. Charts hidden under a more detailed chart are not loaded.
+- The pointer box names the model, with its colour, on each line. Current direction is shown as the direction it flows towards.
+- Each model keeps its own colour, from a set checked for colour-blind readers. Two models no longer share a colour until more than eight are loaded.
+
+#### Fixed Point Forecast
+- Shows every forecast ticked for the map, with a panel for each quantity, including current speed and direction.
+- Axes use round steps and suit small values. Dots mark forecast times, and a dotted line joins times further apart than usual.
+- Moving the pointer over the chart shows the values.
+
+#### Forecasts, stations and scoring
+- The × beside a forecast removes it from the app without deleting the file.
+- **Stop connection** for station updates stops automatic fetching until resumed. **Refresh** still fetches once.
+- The scoring matrix shows overall agreement: the mean over all weather stations common to the compared forecasts, with equal weight for each station.
+- The default MAAE zero-score limit is 20°. A saved value of 45°, the old default, is changed to 20° once.
+
 ### v0.7.7 - Corrected GRIB decoding, background loading, UKV download and ribbon
 **Correction to earlier results:** v0.7.6 and earlier decoded template 5.3 fields (spatial differencing, missing points) wrongly. Wind values, comparisons and scores made from such files with those versions should not be relied on; scan the files again.
 

@@ -1,3 +1,9 @@
+# v0.7.8 decisions
+- Boat wind is compared as ground wind only. Older water-wind readings are left out, not converted, because their current was not stored.
+- Charts are cut into tiles in Python instead of moving to a native application. Memory is limited in the page.
+- Overall agreement gives each common station equal weight, so a station that reports often does not dominate.
+- Removing a forecast is not remembered against its folder; an explicit scan adds it again.
+
 # v0.7.7 decisions
 - Store decoded fields in a small purpose-made cache rather than NetCDF: single fields load in milliseconds and reading needs no native library.
 - Add NumPy and h5py. Both publish Windows ARM64 packages, and decoding large files in pure Python was unacceptably slow. The app still runs without them.

@@ -1,3 +1,12 @@
+# v0.7.8 verification additions
+1. With Expedition connected, compare Ground wind with Expedition's GWD and GWS, and check that the boat symbol points along the heading.
+2. Leave it running for 10 minutes and check that Gust is the highest ground wind seen.
+3. Show the charts, move and zoom for several minutes, and note Chrome's memory. It should level off.
+4. Tick a wind and a current forecast, click the map and check every panel of Fixed Point Forecast.
+5. Open the scoring matrix and check the overall agreement and its station list.
+6. Remove a forecast, check the file is still in its folder, and scan again.
+7. Stop and restart both connections.
+
 # v0.7.7 verification additions
 Automated: `tests/test_v077.py`. Run the suite with and without NumPy. On the laptop:
 1. Start the app and check that the version is v0.7.7 and every tool is on the ribbon.
