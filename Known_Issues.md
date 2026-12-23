@@ -1,6 +1,15 @@
 # v0.7.8 known issues
 
-Updated 23 December 2026. All problems and requests from the v0.7.7 review are implemented; see `CHANGELOG.md`. No open faults are known.
+Updated 23 December 2026 after the laptop test of v0.7.8. All 13 checks that were run passed. Nothing in the next two sections has been implemented yet.
+
+## Problems found in the test
+- **Charts load slowly and look blurry:** until a sharp tile arrives, the map shows an enlarged low-detail copy, or nothing. Charts are cut into tiles one at a time, and the page asks for the low-detail copy of every chart in view (up to 24) before any sharp tile. A detailed 4096 x 4096 test chart took 2.7 seconds in a Linux container, so 24 could take over a minute on first use. Proposed fix: load sharp tiles nearest the centre first, prepare charts in the background after a folder is chosen, use more than one processor core, show progress, and choose a sharper tile size. Tiles that fail are not retried at present; add a retry.
+- **Live Boat Data buttons are untidy:** the buttons and the message count run together. Put the connection buttons on one row, the status on its own line and the raw data buttons on another row.
+
+## Requested changes
+- **UKV download area:** let the user select the area, to limit data use. Each hourly file is now downloaded whole: about 2.0 MB an hour for wind, or about 51 MB for 24 hours. The files are stored in blocks of 128 x 128 points, so it should be possible to request only the blocks needed. This is not yet tested.
+- **Boat track:** draw a line on the map showing the track received from Expedition.
+- **Boat track scoring:** score the track against the wind models with the same matrix as the weather stations. The comparison already uses the boat's position at each reading when the boat is selected on the map, up to 48 hours back. Make this easy to find, and show it beside the overall station agreement without mixing the two.
 
 ## Memory measurements
 Measured in a Linux container with 12 test charts of 4096 x 4096 pixels, not on the Surface:
@@ -16,10 +25,8 @@ Measured in a Linux container with 12 test charts of 4096 x 4096 pixels, not on 
 - **Stations used by Expedition, SailFlow and Squid X:** the three source lists were not available for review. SailFlow stations are not added without a data agreement.
 
 ## Checks still to do on the laptop or on board
-- Chrome memory with the real charts. It was 3,004 MB with v0.7.7.
-- Ground wind against Expedition's own GWD and GWS display, and the boat symbol against its heading.
-- Memory growth and effect on Expedition over a session of several hours.
-- TCP and log input, and waypoint messages (PGN 129284 and 129301).
+- Confirmed on the laptop: ground wind, calculated gust, boat symbol, both stop buttons, tooltip, Fixed Point Forecast, forecast removal and overall agreement. Chrome used less than 2 GB, against 3,004 MB with v0.7.7. A session of over an hour, with more than 30,000 messages, was stable.
+- Not yet confirmed: a session of several hours, TCP and log input, and waypoint messages (PGN 129284 and 129301).
 
 ## Limits
 - Protected `.gre` files are ignored. Use the Met Office UKV download or a standard GRIB2 export instead.
