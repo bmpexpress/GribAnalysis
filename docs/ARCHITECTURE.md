@@ -1,3 +1,8 @@
+# v0.7.7 architecture delta
+- Scan reads headers only; one background worker decodes and writes `grib-cache/v4-*.njwx`; the map, comparison and meteogram read single fields through a shared 256 MB memory cache.
+- The browser asks for the visible part of a forecast as a grid and draws heatmap, contours and arrows from it (`web/field_render.js`).
+- `ukv.py` downloads and regrids UKV, then enters the same cache and inventory as a GRIB file.
+
 # v0.7.0 architecture delta
 - Client state separates included GRIBs from mapped GRIBs and group visibility.
 - A primary forecast owns the timeline; each mapped forecast uses its nearest available valid time without mutating that timeline.

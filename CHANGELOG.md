@@ -1,3 +1,32 @@
+### v0.7.7 - Corrected GRIB decoding, background loading, UKV download and ribbon
+**Correction to earlier results:** v0.7.6 and earlier decoded template 5.3 fields (spatial differencing, missing points) wrongly. Wind values, comparisons and scores made from such files with those versions should not be relied on; scan the files again.
+
+#### Forecast files
+- Correct template 5.3 decoding for first- and second-order differencing and both missing-value modes.
+- Scans read only the file headers. Fields decode when needed and in the background, with NumPy when installed.
+- A compact decoded cache replaces the pickle cache, so forecasts reopen after a restart without decoding. Forecasts whose last valid time is over 72 hours old lose their cache at startup.
+- No raw copies of imported files are made. Old pickle caches and `grib-backups` copies made by the app are deleted at startup. Files in `imports` are left alone.
+- `.gre` files are ignored. The default folder is `C:\ProgramData\Expedition\grib` when it exists and no other is saved.
+- Met Office UKV can be downloaded on request from the Met Office open data on AWS (CC BY-SA 4.0).
+- Forecast values at stations and along the boat's track are prepared in the background.
+
+#### Map and charts
+- The heatmap and arrows are fixed to positions on the earth and no longer move when panning.
+- Arrows and barbs thin out or fill in with zoom. Wind arrows point downwind; they were 180 degrees wrong.
+- **Now** button moves the map to the forecast time nearest the present.
+- Station comparison shows a loading symbol instead of the previous station's data.
+- Chart axis values have at most one decimal place, without trailing zeros.
+
+#### Ribbon and boat data
+- Every tool is an icon on the ribbon, with a loading symbol while work is running. "Local" is removed from the version.
+- "Expedition Sources" is now "Live Boat Data".
+- PGN 129284 and 129301 give waypoint readings under their own names, never as boat position. Multi-frame messages in candump input are joined.
+- Ground wind derived from water-relative or apparent wind is displayed as derived and unvalidated, and is not stored.
+
+#### Dependencies and tests
+- New: `requirements.txt` with NumPy and h5py.
+- Removed three duplicate test files and outdated checks; added `tests/test_v077.py`.
+
 ### v0.7.6 - Expedition decoding diagnostics and relative wind
 - Decode PGN 128259 speed through water and 129291 true-north set/drift; retain raw diagnostics for unsupported proprietary PGNs.
 - Decode PGN 130306 true-boat-relative wind with a true-heading reference; water-relative wind is not mislabelled as ground wind.

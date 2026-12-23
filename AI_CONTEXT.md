@@ -1,3 +1,17 @@
+# Current implementation context — v0.7.7
+This section takes precedence over the historical sections below.
+- Runtime: Python 3.11+ (3.12 to 3.14 recommended on Windows ARM64), with NumPy and h5py. Both imports are optional in code: without NumPy the pure-Python decoder is used; without either, UKV download reports why it is unavailable. Keep both decoder paths giving the same values.
+- `grib2.py`: `inspect_file` reads metadata only. `Field.values` is a `LazyValues`; use `Field.data()` or `value_at()`, never assume a list. Decoded fields share a 256 MB cache. A source whose size or time changed raises `SourceUnavailable` and must be scanned again.
+- `grib_cache.py`: decoded cache `v4-<sha256>.njwx`, compressed per field with an index. Chosen over NetCDF because single fields read back in milliseconds and it needs no native library. Change the version if the layout changes.
+- `ukv.py`: anonymous HTTPS from the Met Office AWS bucket, only when the user asks. Regridded from Lambert azimuthal equal-area to 0.025 x 0.02 degrees. Keep the attribution. Requests use a generic client name and no personal details.
+- `server.py`: one background decode worker. No raw copies of imported files. Startup never lists the external GRIB folder; it restores caches for files already known. `/api/forecast-map` accepts `bounds=w,s,e,n` and returns a grid; without it the older points format is returned. `POST /api/ukv` starts a download.
+- `web/field_render.js`: pure functions for sampling, heatmap, contours, arrow lattice and axis labels; tested with Node. Draw from grid positions, never from screen positions.
+- Wind arrows point downwind. Vectors interpolate U and V, never degrees.
+- `live_expedition.py`: waypoint values use the `wp_` prefix and must never become boat position. `derived_ground_wind` is display only.
+- Expedition input stays receive-only. Never write to Expedition files, database, configuration or connections. The GRIB folder is read-only. Do not try to open `.gre` files.
+- Rollback copies of the 0.7.6 files are in `.old/pre_0.7.7`.
+- Unresolved items are in `Known_Issues.md`.
+
 ### v0.7.6 - Expedition decoding diagnostics and relative wind
 - Decode PGN 128259 speed through water and 129291 true-north set/drift; retain raw diagnostics for unsupported proprietary PGNs.
 - Decode PGN 130306 true-boat-relative wind with a true-heading reference; water-relative wind is not mislabelled as ground wind.

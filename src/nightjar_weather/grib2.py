@@ -1,4 +1,8 @@
-"""Small, dependency-free GRIB2 reader for the milestone-one file set.
+"""Small GRIB2 reader for the milestone-one file set.
+
+NumPy is used for unpacking when it is installed; without it the same results are
+produced by slower pure-Python code.  ``inspect_file`` reads metadata only: the
+values of each field are decoded when they are first needed.
 
 The decoder deliberately supports a bounded subset: edition 2, regular latitude/
 longitude grids (template 3.0), simple packing (5.0), complex packing with spatial
@@ -10,10 +14,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from array import array
+from collections import OrderedDict
 import math
+import mmap
+import os
 import struct
+import threading
 from pathlib import Path
 from typing import Iterable
+
+try:
+    import numpy as np
+except ImportError:  # The app stays usable, only slower, without NumPy.
+    np = None
 
 KNOTS_PER_MPS = 1.9438444924406
 
@@ -35,6 +48,11 @@ def _layer_key(field: "Field") -> str | None:
     if "wave" in field.name.lower() or "swell" in field.name.lower():
         return "waves"
     return None
+
+
+def _plain(field: "Field"):
+    values = field.data()
+    return [] if values is None else values
 
 
 def _display_value(layer: str, value: float) -> float:
@@ -73,6 +91,126 @@ def _signed_magnitude(data: bytes, offset: int, length: int) -> int:
 
 def _f32(data: bytes, offset: int) -> float:
     return struct.unpack(">f", data[offset:offset + 4])[0]
+
+
+def _nan(value: float) -> float | None:
+    return None if math.isnan(value) else float(value)
+
+
+class ValueCache:
+    """Bounded least-recently-used store of decoded fields shared by all files."""
+
+    def __init__(self, max_bytes: int = 256 * 1024 * 1024):
+        self.max_bytes = max_bytes
+        self.bytes = 0
+        self._items: OrderedDict[int, object] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: int):
+        with self._lock:
+            values = self._items.get(key)
+            if values is not None:
+                self._items.move_to_end(key)
+            return values
+
+    def put(self, key: int, values) -> None:
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self.bytes -= len(old) * 4
+            self._items[key] = values
+            self.bytes += len(values) * 4
+            while self.bytes > self.max_bytes and len(self._items) > 1:
+                _key, dropped = self._items.popitem(last=False)
+                self.bytes -= len(dropped) * 4
+
+    def discard(self, key: int) -> None:
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self.bytes -= len(old) * 4
+
+
+VALUE_CACHE = ValueCache()
+
+
+class LazyValues:
+    """Stand-in for a value list that decodes on first use.
+
+    ``len()`` is known from the metadata, so checks such as ``if field.values`` do
+    not trigger a decode.
+    """
+    __slots__ = ("count", "_loader", "_key")
+    _next_key = 0
+    _key_lock = threading.Lock()
+
+    def __init__(self, count: int, loader):
+        self.count = count
+        self._loader = loader
+        with LazyValues._key_lock:
+            LazyValues._next_key += 1
+            self._key = LazyValues._next_key
+
+    def __len__(self) -> int:
+        return self.count
+
+    def load(self):
+        values = VALUE_CACHE.get(self._key)
+        if values is None:
+            values = self._loader()
+            VALUE_CACHE.put(self._key, values)
+        return values
+
+    def codes(self):
+        """Packed integers when the source has them, for the lossless cache."""
+        method = getattr(self._loader, "codes", None)
+        return method() if method else None
+
+    def release(self) -> None:
+        VALUE_CACHE.discard(self._key)
+
+    def __getitem__(self, index):
+        return self.load()[index]
+
+    def __iter__(self):
+        return iter(self.load())
+
+
+class SourceUnavailable(GribError):
+    """The source could not be read now; the field itself is not faulty."""
+
+
+class SourceField:
+    """Reads and decodes one field from the unmodified source file."""
+    __slots__ = ("path", "stamp", "section5", "bitmap_at", "data_at", "point_count")
+
+    def __init__(self, path, stamp, section5, bitmap_at, data_at, point_count):
+        self.path, self.stamp, self.section5 = path, stamp, section5
+        self.bitmap_at, self.data_at, self.point_count = bitmap_at, data_at, point_count
+
+    def _read(self) -> tuple[bytes | None, bytes]:
+        try:
+            with open(self.path, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if (info.st_size, info.st_mtime_ns) != self.stamp:
+                    raise SourceUnavailable(f"{Path(self.path).name} changed after it was scanned; scan the folder again")
+                section6 = None
+                if self.bitmap_at:
+                    handle.seek(self.bitmap_at[0]); section6 = handle.read(self.bitmap_at[1])
+                handle.seek(self.data_at[0])
+                return section6, handle.read(self.data_at[1])
+        except OSError as exc:
+            raise SourceUnavailable(f"{Path(self.path).name} could not be read: {exc}") from exc
+
+    def __call__(self):
+        section6, section7 = self._read()
+        return _decode_field(self.section5, section6, section7, self.point_count)[1]
+
+    def codes(self):
+        if np is None or _u(self.section5, 9, 2) == 4:
+            return None
+        section6, section7 = self._read()
+        return _field_codes(self.section5, section6, section7, self.point_count)
 
 
 class BitReader:
@@ -139,6 +277,47 @@ class Grid:
                 for i in iseq:
                     yield self.lat1 + j_sign * j * self.dj, _normalise_lon(self.lon1 + i_sign * i * self.di)
 
+    @property
+    def is_regular(self) -> bool:
+        return (self.template == 0 and None not in (self.lat1, self.lon1) and
+                bool(self.ni and self.nj and self.di and self.dj))
+
+    @property
+    def wraps(self) -> bool:
+        return self.ni * self.di >= 359.9
+
+    def flat_index(self, row, col):
+        """Position in the packed data of a cell counted from the north-west corner.
+
+        Accepts integers or NumPy integer arrays.
+        """
+        ni, nj = int(self.ni), int(self.nj)
+        i = ni - 1 - col if self.scan_mode & 0x80 else col
+        j = nj - 1 - row if self.scan_mode & 0x40 else row
+        alternating = 1 if self.scan_mode & 0x10 else 0
+        if self.scan_mode & 0x20:
+            return i * nj + j + alternating * (i % 2) * (nj - 1 - 2 * j)
+        return j * ni + i + alternating * (j % 2) * (ni - 1 - 2 * i)
+
+    @property
+    def north_west(self) -> tuple[float, float]:
+        north = self.lat1 + (self.nj - 1) * self.dj if self.scan_mode & 0x40 else self.lat1
+        west = self.lon1 - (self.ni - 1) * self.di if self.scan_mode & 0x80 else self.lon1
+        return north, west
+
+    def nearest_index(self, lat: float, lon: float) -> int:
+        """Index of the closest grid point; points outside use the nearest edge."""
+        north, west = self.north_west
+        row = min(self.nj - 1, max(0, round((north - lat) / self.dj)))
+        offset, span = (lon - west) % 360, (self.ni - 1) * self.di
+        if self.wraps:
+            col = round(offset / self.di) % self.ni
+        elif offset <= span:
+            col = min(self.ni - 1, round(offset / self.di))
+        else:
+            col = self.ni - 1 if offset - span <= 360 - offset else 0
+        return int(self.flat_index(row, col))
+
 
 @dataclass(slots=True)
 class Field:
@@ -154,23 +333,44 @@ class Field:
     level_value: float | None
     grid: Grid
     data_template: int
-    values: list[float] | array | None = None
+    values: "list[float] | array | LazyValues | None" = None
     decode_error: str | None = None
+    # Values already looked up, by grid index (stations and boat history).
+    samples: dict[int, float | None] = field(default_factory=dict, repr=False, compare=False)
+
+    def data(self):
+        """Decoded values, or None when they cannot be read or decoded."""
+        values = self.values
+        if not isinstance(values, LazyValues):
+            return values
+        try:
+            return values.load()
+        except SourceUnavailable:
+            return None
+        except Exception as exc:
+            self.values, self.decode_error = None, str(exc)
+            return None
 
     def value_at(self, lat: float, lon: float) -> float | None:
         if self.values is None:
             return None
-        best_index, best_distance = None, float("inf")
-        for index, (plat, plon) in enumerate(self.grid.coordinates()):
-            if index >= len(self.values):
-                break
-            distance = (plat - lat) ** 2 + ((plon - lon) * math.cos(math.radians(lat))) ** 2
-            if distance < best_distance:
-                best_index, best_distance = index, distance
-        if best_index is None:
+        if self.grid.is_regular:
+            index = self.grid.nearest_index(lat, lon)
+        else:
+            index, best = None, float("inf")
+            for position, (plat, plon) in enumerate(self.grid.coordinates()):
+                distance = (plat - lat) ** 2 + ((plon - lon) * math.cos(math.radians(lat))) ** 2
+                if distance < best:
+                    index, best = position, distance
+        if index is None:
             return None
-        value = self.values[best_index]
-        return None if math.isnan(value) else value
+        if index in self.samples:
+            return self.samples[index]
+        values = self.data()
+        if values is None or index >= len(values):
+            return None
+        self.samples[index] = result = _nan(values[index])
+        return result
 
 
 @dataclass(slots=True)
@@ -276,6 +476,79 @@ class GribFile:
                                       "direction_deg": round((180 + math.degrees(math.atan2(u_value, v_value))) % 360)}
         return output
 
+    def _select_fields(self, target: datetime, layer: str) -> tuple[Field, ...]:
+        """The field, or matching U/V pair, that represents a layer at one time."""
+        fields = [f for f in self.fields if f.valid_time == target and f.values is not None
+                  and f.grid.is_regular and _layer_key(f) == layer]
+        if layer in ("wind", "currents"):
+            u_code, v_code = ((0, 2, 2), (0, 2, 3)) if layer == "wind" else ((10, 1, 2), (10, 1, 3))
+            for u in (f for f in fields if (f.discipline, f.category, f.parameter) == u_code):
+                for v in (f for f in fields if (f.discipline, f.category, f.parameter) == v_code):
+                    if (self._grid_key(u) == self._grid_key(v) and
+                            (u.level_type, u.level_value) == (v.level_type, v.level_value)):
+                        return u, v
+            return ()
+        if not fields:
+            return ()
+        return (min(fields, key=lambda f: (PREFERRED_FIELDS.get(f.name, 99), f.name)),)
+
+    def map_window(self, when: datetime, layer: str, bounds: tuple[float, float, float, float],
+                   max_cols: int = 300, max_rows: int = 200) -> dict:
+        """Regular grid of values covering ``bounds`` (west, south, east, north).
+
+        Every returned node is a native grid node.  The thinning step is a power of
+        two counted from the grid's own corner, so nodes do not move when the map
+        is panned, and the colour range comes from the whole field.
+        """
+        if layer not in LAYER_ORDER:
+            raise ValueError(f"Unknown forecast layer: {layer}")
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        unavailable = {"kind": "unavailable", "layer": layer, "available": False,
+                       "valid_time": when.isoformat(), "reason": "no_usable_matches",
+                       "message": f"No usable {layer} field exists at the selected valid time"}
+        selected = self._select_fields(when, layer)
+        arrays = [f.data() for f in selected]
+        if not selected or any(values is None for values in arrays):
+            errors = [f.decode_error for f in selected if f.decode_error]
+            if selected:
+                unavailable.update(reason="not_readable", message=errors[0] if errors else
+                                   "The source file could not be read; scan the folder again")
+            return unavailable
+        first, grid = selected[0], selected[0].grid
+        low, high = _value_range(layer, arrays)
+        west, south, east, north = bounds
+        top, left = grid.north_west
+        row0, row1 = math.floor((top - north) / grid.dj), math.ceil((top - south) / grid.dj)
+        if grid.wraps:
+            offset = (west - left) % 360
+            left = west - offset
+            col0 = math.floor(offset / grid.di)
+            col1 = min(col0 + grid.ni - 1, math.ceil((offset + east - west) / grid.di))
+        else:
+            col0, col1 = math.floor((west - left) / grid.di), math.ceil((east - left) / grid.di)
+            col0, col1 = max(0, col0), min(grid.ni - 1, col1)
+        row0, row1 = max(0, row0), min(grid.nj - 1, row1)
+        step = 1
+        while (col1 - col0) / step > max_cols or (row1 - row0) / step > max_rows:
+            step *= 2
+        rows = range(row0 // step * step, row1 + 1, step)
+        cols = range(col0 // step * step, col1 + 1, step)
+        result = {"kind": "vector" if len(selected) == 2 else "scalar", "layer": layer,
+                  "available": True, "valid_time": when.isoformat(),
+                  "parameter": {"wind": "Mean wind", "currents": "Ocean current"}.get(layer, first.name),
+                  "units": _display_units(layer, first), "level_type": first.level_type,
+                  "level_value": first.level_value, "extent": grid.extent,
+                  "source_point_count": grid.point_count, "minimum": low, "maximum": high,
+                  "native_spacing": [grid.di, grid.dj], "step": step,
+                  "grid": {"north": top - rows.start * grid.dj, "west": left + cols.start * grid.di,
+                           "dlat": step * grid.dj, "dlon": step * grid.di,
+                           "rows": max(0, len(rows)), "cols": max(0, len(cols))}}
+        names = ("u", "v") if len(selected) == 2 else ("values",)
+        for name, values in zip(names, arrays):
+            result["grid"][name] = _window_values(grid, values, rows, cols, layer, name)
+        return result
+
     @staticmethod
     def _grid_key(field: Field) -> tuple:
         grid = field.grid
@@ -333,7 +606,7 @@ class GribFile:
         if pair:
             u_field, v_field = pair
             coordinates = u_field.grid.coordinates()
-            values = zip(u_field.values or [], v_field.values or [])
+            values = zip(_plain(u_field), _plain(v_field))
             stride = max(1, math.ceil(u_field.grid.point_count / max(1, max_points)))
             points = []
             speeds = []
@@ -361,14 +634,11 @@ class GribFile:
             return {"kind": "unavailable", "layer": layer or "auto", "available": False,
                     "valid_time": target.isoformat(), "reason": "no_usable_matches",
                     "message": "The selected valid time has no usable decoded field"}
-        preferred = {"Wind gust": 0, "Significant wave height": 1,
-                     "Mean wave period": 2, "Temperature": 3,
-                     "Mean sea-level pressure": 4, "Pressure": 5}
-        field = min(fields, key=lambda item: (preferred.get(item.name, 99), item.name))
+        field = min(fields, key=lambda item: (PREFERRED_FIELDS.get(item.name, 99), item.name))
         stride = max(1, math.ceil(field.grid.point_count / max(1, max_points)))
         points = []
         plotted_values = []
-        for index, ((lat, lon), value) in enumerate(zip(field.grid.coordinates(), field.values or [])):
+        for index, ((lat, lon), value) in enumerate(zip(field.grid.coordinates(), _plain(field))):
             if index % stride or math.isnan(value):
                 continue
             value = _display_value(layer, value) if layer else value
@@ -385,6 +655,54 @@ class GribFile:
                 "point_count": len(points), "source_point_count": field.grid.point_count,
                 "minimum": round(min(plotted_values), 4),
                 "maximum": round(max(plotted_values), 4), "points": points}
+
+
+PREFERRED_FIELDS = {"Wind gust": 0, "Significant wave height": 1, "Mean wave period": 2,
+                    "Temperature": 3, "Mean sea-level pressure": 4, "Pressure": 5}
+
+
+def _window_values(grid: Grid, values, rows: range, cols: range, layer: str, name: str) -> list:
+    """Display values north to south, west to east; None marks missing data."""
+    digits, scalar = 3, name == "values"
+    if np is not None:
+        index = grid.flat_index(np.arange(rows.start, rows.stop, rows.step)[:, None],
+                                np.arange(cols.start, cols.stop, cols.step)[None, :] % grid.ni)
+        picked = np.asarray(values, dtype=np.float64)[index.ravel()]
+        if scalar:
+            picked = _display_value(layer, picked)
+        missing = np.isnan(picked)
+        output = np.round(picked, digits).tolist()
+        for position in np.flatnonzero(missing).tolist():
+            output[position] = None
+        return output
+    output = []
+    for row in rows:
+        for col in cols:
+            value = _nan(values[grid.flat_index(row, col % grid.ni)])
+            if value is not None:
+                value = round(_display_value(layer, value) if scalar else value, digits)
+            output.append(value)
+    return output
+
+
+def _value_range(layer: str, arrays: list) -> tuple[float | None, float | None]:
+    """Minimum and maximum of the whole field in display units."""
+    if np is not None:
+        data = [np.asarray(values, dtype=np.float32) for values in arrays]
+        merged = np.hypot(*data) if len(data) == 2 else data[0]
+        finite = merged[~np.isnan(merged)]
+        if not finite.size:
+            return None, None
+        low, high = float(finite.min()), float(finite.max())
+    else:
+        merged = (math.hypot(*pair) for pair in zip(*arrays)) if len(arrays) == 2 else arrays[0]
+        finite = [value for value in merged if not math.isnan(value)]
+        if not finite:
+            return None, None
+        low, high = min(finite), max(finite)
+    if len(arrays) == 2:
+        return round(low * KNOTS_PER_MPS, 2), round(high * KNOTS_PER_MPS, 2)
+    return round(_display_value(layer, low), 4), round(_display_value(layer, high), 4)
 
 
 def _normalise_lon(lon: float) -> float:
@@ -496,57 +814,180 @@ def _decode_ieee(template: bytes, payload: bytes, count: int) -> list[float]:
     return list(struct.unpack(f">{count}f", payload[:count * 4]))
 
 
-def _decode_complex_spatial(template: bytes, payload: bytes, count: int) -> list[float]:
-    reference = _f32(template, 11)
-    binary, decimal = _signed_magnitude(template, 15, 2), _signed_magnitude(template, 17, 2)
-    group_ref_bits = template[19]
-    missing_mode = template[22]
-    groups = _u(template, 31, 4)
-    width_ref, width_bits = template[35], template[36]
-    length_ref, length_inc = _u(template, 37, 4), template[41]
-    last_length, length_bits = _u(template, 42, 4), template[46]
-    order, descriptor_bytes = template[47], template[48]
+def _unpack_bits(data, starts, widths):
+    """Read big-endian unsigned integers of up to 56 bits at any bit position."""
+    raw = np.zeros(len(data) + 8, dtype=np.uint8)
+    raw[:len(data)] = np.frombuffer(data, dtype=np.uint8)
+    words = np.ndarray((len(data) + 1,), dtype=">u8", buffer=raw, strides=(1,))
+    picked = words[starts >> 3].astype(np.uint64)
+    shift = (64 - (starts & 7) - widths).astype(np.uint64)
+    mask = (np.uint64(1) << np.asarray(widths).astype(np.uint64)) - np.uint64(1)
+    # A shift of 64 only occurs for zero-width values, which the mask clears.
+    return ((picked >> np.minimum(shift, np.uint64(63))) & mask).astype(np.int64)
+
+
+def _complex_header(template: bytes, payload: bytes) -> dict:
+    order, size = template[47], template[48]
     if order not in (1, 2):
         raise UnsupportedGribError(f"Spatial differencing order {order} is unsupported")
-    descriptor_count = order + 1
-    if len(payload) < descriptor_count * descriptor_bytes:
+    if not size or len(payload) < (order + 1) * size:
         raise GribError("Spatial differencing descriptors are missing")
-    descriptors = [_signed_magnitude(payload, i * descriptor_bytes, descriptor_bytes) for i in range(descriptor_count)]
-    initial, min_diff = descriptors[:-1], descriptors[-1]
-    reader = BitReader(payload[descriptor_count * descriptor_bytes:])
-    group_refs = [reader.read(group_ref_bits) for _ in range(groups)]
+    descriptors = [_signed_magnitude(payload, i * size, size) for i in range(order + 1)]
+    return {"ref_bits": template[19], "missing": template[22], "groups": _u(template, 31, 4),
+            "width_ref": template[35], "width_bits": template[36],
+            "length_ref": _u(template, 37, 4), "length_inc": template[41],
+            "last_length": _u(template, 42, 4), "length_bits": template[46],
+            "order": order, "initial": descriptors[:-1], "min_diff": descriptors[-1],
+            "body": payload[(order + 1) * size:]}
+
+
+def _complex_codes_numpy(template: bytes, payload: bytes, count: int):
+    """Integers before scaling, and a mask of missing points (or None)."""
+    h = _complex_header(template, payload)
+    body, groups = h["body"], h["groups"]
+    position = 0
+
+    def table(bits: int):
+        nonlocal position
+        if position + groups * bits > len(body) * 8:
+            raise GribError("Packed data ended unexpectedly")
+        result = _unpack_bits(body, position + np.arange(groups, dtype=np.int64) * bits, np.int64(bits)) \
+            if bits else np.zeros(groups, dtype=np.int64)
+        position = (position + groups * bits + 7) // 8 * 8
+        return result
+
+    refs = table(h["ref_bits"])
+    widths = h["width_ref"] + table(h["width_bits"])
+    lengths = h["length_ref"] + table(h["length_bits"]) * h["length_inc"]
+    if groups:
+        lengths[-1] = h["last_length"]
+    total = int(lengths.sum())
+    if total < count:
+        raise GribError(f"Decoded {total} values; expected {count}")
+    if position + int((lengths * widths).sum()) > len(body) * 8:
+        raise GribError("Packed data ended unexpectedly")
+    if groups and int(widths.max()) > 56:
+        raise UnsupportedGribError("Packed values wider than 56 bits are unsupported")
+    each_width = np.repeat(widths, lengths)
+    ends = np.cumsum(each_width)
+    codes = _unpack_bits(body, position + ends - each_width, each_width)
+    each_ref = np.repeat(refs, lengths)
+    residuals = (each_ref + codes)[:count]
+    missing = None
+    if h["missing"]:
+        # All ones is the primary missing value; one less is the secondary one.
+        # In a constant (zero-width) group the group reference carries the mark.
+        constant = each_width == 0
+        marker = np.where(constant, (1 << h["ref_bits"]) - 1,
+                          (np.int64(1) << np.minimum(each_width, 62)) - 1)
+        tested = np.where(constant, each_ref, codes)
+        missing = tested == marker
+        if h["missing"] == 2:
+            missing |= tested == marker - 1
+        missing = missing[:count]
+        if not missing.any():
+            missing = None
+    present = residuals if missing is None else residuals[~missing]
+    # The first ``order`` packed values are placeholders for the stored originals.
+    order, initial = h["order"], h["initial"]
+    steps = present + h["min_diff"]
+    if order == 1:
+        steps[:1] = initial[:1]
+        rebuilt = np.cumsum(steps)
+    else:
+        rebuilt = steps
+        if len(steps) > 1:
+            steps[1] = initial[1] - initial[0]
+            steps[0] = 0
+            rebuilt = np.cumsum(np.cumsum(steps)) + initial[0]
+        elif len(steps):
+            rebuilt[0] = initial[0]
+    if missing is None:
+        return rebuilt, None
+    output = np.zeros(count, dtype=np.int64)
+    output[~missing] = rebuilt
+    return output, missing
+
+
+def _complex_codes_python(template: bytes, payload: bytes, count: int) -> list[int | None]:
+    h = _complex_header(template, payload)
+    reader, groups, missing_mode = BitReader(h["body"]), h["groups"], h["missing"]
+    refs = [reader.read(h["ref_bits"]) for _ in range(groups)]
     reader.align_byte()
-    widths = [width_ref + reader.read(width_bits) for _ in range(groups)]
+    widths = [h["width_ref"] + reader.read(h["width_bits"]) for _ in range(groups)]
     reader.align_byte()
-    lengths = [length_ref + reader.read(length_bits) * length_inc for _ in range(groups)]
+    lengths = [h["length_ref"] + reader.read(h["length_bits"]) * h["length_inc"] for _ in range(groups)]
     reader.align_byte()
     if lengths:
-        lengths[-1] = last_length
-    residuals: list[int | None] = []
-    for group_index, (group_ref, width, length) in enumerate(zip(group_refs, widths, lengths)):
-        max_code = (1 << width) - 1 if width else -1
+        lengths[-1] = h["last_length"]
+
+    def markers(bits: int) -> tuple[int, ...]:
+        top = (1 << bits) - 1
+        return () if not missing_mode else (top,) if missing_mode == 1 else (top, top - 1)
+
+    order, initial, min_diff = h["order"], h["initial"], h["min_diff"]
+    output: list[int | None] = []
+    seen = before = last = 0
+    for ref, width, length in zip(refs, widths, lengths):
+        absent = markers(width or h["ref_bits"])
         for _ in range(length):
             code = reader.read(width)
-            if missing_mode and width and code == max_code:
-                residuals.append(None)
+            if absent and (code if width else ref) in absent:
+                output.append(None)
+                continue
+            if seen < order:
+                value = initial[seen]
+            elif order == 1:
+                value = last + ref + code + min_diff
             else:
-                residuals.append(group_ref + code)
-    reconstructed: list[float] = [float(v) for v in initial]
-    for residual in residuals:
-        if len(reconstructed) >= count:
-            break
-        if residual is None:
-            reconstructed.append(float("nan"))
-        elif order == 1:
-            previous = reconstructed[-1]
-            reconstructed.append(float("nan") if math.isnan(previous) else previous + residual + min_diff)
-        else:
-            a, b = reconstructed[-2], reconstructed[-1]
-            reconstructed.append(float("nan") if math.isnan(a) or math.isnan(b) else 2 * b - a + residual + min_diff)
-    if len(reconstructed) < count:
-        raise GribError(f"Decoded {len(reconstructed)} values; expected {count}")
-    scale2, scale10 = 2 ** binary, 10 ** -decimal
-    return [v if math.isnan(v) else (reference + v * scale2) * scale10 for v in reconstructed[:count]]
+                value = 2 * last - before + ref + code + min_diff
+            before, last, seen = last, value, seen + 1
+            output.append(value)
+    if len(output) < count:
+        raise GribError(f"Decoded {len(output)} values; expected {count}")
+    return output[:count]
+
+
+def _scaling(template: bytes) -> tuple[float, float, float]:
+    return (_f32(template, 11), 2.0 ** _signed_magnitude(template, 15, 2),
+            10.0 ** -_signed_magnitude(template, 17, 2))
+
+
+def _decode_complex_spatial(template: bytes, payload: bytes, count: int) -> list[float]:
+    reference, scale2, scale10 = _scaling(template)
+    return [float("nan") if code is None else (reference + code * scale2) * scale10
+            for code in _complex_codes_python(template, payload, count)]
+
+
+def _simple_codes_numpy(template: bytes, payload: bytes, count: int):
+    bits = template[19]
+    if bits == 0:
+        return np.zeros(count, dtype=np.int64)
+    if bits > 56:
+        raise UnsupportedGribError("Packed values wider than 56 bits are unsupported")
+    if len(payload) * 8 < count * bits:
+        raise GribError("Packed data ended unexpectedly")
+    if bits in (8, 16, 32):
+        return np.frombuffer(payload, dtype=f">u{bits // 8}", count=count).astype(np.int64)
+    return _unpack_bits(payload, np.arange(count, dtype=np.int64) * bits, np.int64(bits))
+
+
+def _field_codes(section5: bytes, section6: bytes | None, section7: bytes, point_count: int):
+    """(integers, missing mask or None, reference, binary scale, decimal scale)."""
+    count, payload = _u(section5, 5, 4), section7[5:]
+    if _u(section5, 9, 2) == 3:
+        codes, missing = _complex_codes_numpy(section5, payload, count)
+    else:
+        codes, missing = _simple_codes_numpy(section5, payload, count), None
+    if section6 and section6[5] != 255:
+        present = np.unpackbits(np.frombuffer(section6, dtype=np.uint8, offset=6), count=point_count).astype(bool)
+        used = min(int(present.sum()), count)
+        where = np.flatnonzero(present)[:used]
+        full, absent = np.zeros(point_count, dtype=np.int64), np.ones(point_count, dtype=bool)
+        full[where] = codes[:used]
+        absent[where] = False if missing is None else missing[:used]
+        codes, missing = full, absent
+    return (codes, missing, *_scaling(section5))
 
 
 def _apply_bitmap(values: list[float], section6: bytes | None, point_count: int) -> list[float]:
@@ -563,27 +1004,52 @@ def _apply_bitmap(values: list[float], section6: bytes | None, point_count: int)
     return output
 
 
+def _check_supported(section5: bytes, section6: bytes | None) -> None:
+    """Raise the reason a field cannot be decoded, from its headers alone."""
+    template = _u(section5, 9, 2)
+    if template not in (0, 3, 4):
+        raise UnsupportedGribError(f"Data representation template 5.{template} is unsupported")
+    if template == 3 and section5[47] not in (1, 2):
+        raise UnsupportedGribError(f"Spatial differencing order {section5[47]} is unsupported")
+    if template == 4 and section5[11] != 1:
+        raise UnsupportedGribError(f"IEEE precision code {section5[11]} is unsupported")
+    if section6 and section6[5] not in (0, 255):
+        raise UnsupportedGribError(f"Predefined bitmap {section6[5]} is unsupported")
+
+
 def _decode_field(section5: bytes, section6: bytes | None, section7: bytes, point_count: int) -> tuple[int, array]:
     value_count, template_number = _u(section5, 5, 4), _u(section5, 9, 2)
+    _check_supported(section5, section6)
+    if np is not None and template_number in (0, 3):
+        codes, missing, reference, scale2, scale10 = _field_codes(section5, section6, section7, point_count)
+        values = ((reference + codes * scale2) * scale10).astype(np.float32)
+        if missing is not None:
+            values[missing] = np.nan
+        return template_number, values
     payload = section7[5:]
     if template_number == 0:
         values = _decode_simple(section5, payload, value_count)
     elif template_number == 3:
         values = _decode_complex_spatial(section5, payload, value_count)
-    elif template_number == 4:
-        values = _decode_ieee(section5, payload, value_count)
     else:
-        raise UnsupportedGribError(f"Data representation template 5.{template_number} is unsupported")
-    # Python float objects in nested lists dominate memory on multi-file loads.
-    # A packed float32 array preserves source precision while using four bytes per
-    # value and remains pickle-compatible for the persistent decoded cache.
+        values = _decode_ieee(section5, payload, value_count)
+    # A packed float32 array preserves source precision at four bytes per value.
     return template_number, array("f", _apply_bitmap(values, section6, point_count))
 
 
 def inspect_file(path: str | Path) -> GribFile:
+    """Read the inventory of a GRIB2 file; values are decoded when first used."""
     path = Path(path)
-    data = path.read_bytes()
-    if data.startswith(b"grbenc01"):
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not info.st_size:
+            raise GribError("The file is empty")
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return _inspect_data(path, data, (info.st_size, info.st_mtime_ns))
+
+
+def _inspect_data(path: Path, data, stamp: tuple[int, int]) -> GribFile:
+    if data[:8] == b"grbenc01":
         raise GribError(
             "Expedition encrypted GRIB package (grbenc01) detected. Expedition does not "
             "publish the decryption format; export/save the UKV forecast as standard "
@@ -612,8 +1078,9 @@ def inspect_file(path: str | Path) -> GribFile:
             length = _u(data, pos, 4)
             if length < 5 or pos + length > end:
                 raise GribError(f"Invalid section at byte {pos}")
-            section = data[pos:pos + length]
-            number = section[4]
+            number = data[pos + 4]
+            # Section 7 holds the packed values and is only read when needed.
+            section = b"" if number == 7 else data[pos:pos + length]
             if number == 1:
                 centre = _u(section, 5, 2); centres.append(centre)
                 reference = datetime(_u(section, 12, 2), section[14], section[15], section[16], section[17], section[18], tzinfo=timezone.utc)
@@ -625,7 +1092,7 @@ def inspect_file(path: str | Path) -> GribFile:
             elif number == 5:
                 section5 = section
             elif number == 6:
-                section6 = section
+                section6, bitmap_at = section[:6], (pos, length)
             elif number == 7 and all(x is not None for x in (reference, grid, product, section5)):
                 category, parameter = product[9], product[10]
                 name, units = _parameter(discipline, category, parameter)
@@ -637,7 +1104,10 @@ def inspect_file(path: str | Path) -> GribFile:
                 level_value = _scaled_surface(product[23], _u(product, 24, 4)) if len(product) > 27 else None
                 template_number = _u(section5, 9, 2)
                 try:
-                    template_number, values = _decode_field(section5, section6, section, grid.point_count)
+                    _check_supported(section5, section6)
+                    values = LazyValues(grid.point_count, SourceField(
+                        str(path), stamp, section5, bitmap_at if section6 and section6[5] == 0 else None,
+                        (pos, length), grid.point_count))
                     decode_error = None
                 except Exception as exc:
                     values, decode_error = None, str(exc)

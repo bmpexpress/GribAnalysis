@@ -1,3 +1,10 @@
+# v0.7.7 decisions
+- Store decoded fields in a small purpose-made cache rather than NetCDF: single fields load in milliseconds and reading needs no native library.
+- Add NumPy and h5py. Both publish Windows ARM64 packages, and decoding large files in pure Python was unacceptably slow. The app still runs without them.
+- Remove a decoded cache when its last valid time is more than 72 hours old.
+- Delete only files the app itself created as pickle caches or GRIB backups; leave the `imports` folder alone.
+- Download UKV only when asked, never on a timer.
+
 # v0.7.0 decisions
 - Keep map-first startup and split Basemap, Log Replay and Expedition Sources into separate windows.
 - Permit multiple visualisations per variable rather than one style selector.

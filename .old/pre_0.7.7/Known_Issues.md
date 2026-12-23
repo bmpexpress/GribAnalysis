@@ -1,0 +1,34 @@
+# v0.7.3 known issues
+- **Encrypted Expedition UKV:** the supplied *.gre files have decoder libraries available in Python. Use these to implement decoding of the UKV files.
+- **Sentence/field coverage:** NMEA MWD/MWV, RMC/GGA, HDT/VHW, JSON/key-value input and known sparse CSV fields are supported. Proprietary fields not observed during testing remain unverified.
+- **Onboard validation pending:** real TCP/UDP/log acquisition, field mapping, stale-state timing, reconnect behaviour and non-interference require the planned laptop/onboard check.
+- **Scoring scope:** rankings measure model agreement at a selected location/window and do not guarantee routing skill.
+- **Display interpolation:** heatmaps and contours are visual interpolation over native decoded values; they do not add forecast resolution.
+- ** Grib decoding is very slow ** Improve grib loading speed.
+- ** Graphics updates are very slow** Improve graphic update speed.
+- ** Skim data from Ian Millard Windycator Website** Implement data skimming from Windycator website to provide additional weather station data. 
+
+### v0.7.6 unresolved integration
+- Decode Garmin/Expedition-specific PGN 126720 only after manufacturer/subprotocol and field mapping are verified from captures.
+- Add water-relative-to-ground wind vector conversion once heading, true-north set/drift and reference semantics are validated.
+- Extend complete PGN 129284 and 129301 navigation data parsing with separate waypoint and vessel-position fields; never substitute waypoint coordinates for boat position.
+- Look for any other trinity house or CEFAS data freely available to add, e.g. buoy L3 and E1.
+- Rounding in graph y axis values. Rationalise to 1 dp max and hide trailing zeros. 
+- Display a loading symbol instead of old data when station comparison is updating. 
+- Review Weather stations listed as sources in Expedition, SailFlow, and Squid X, see if any can be freely added to the app. 
+- Allow other changes to be made to the pages whilst data is loaded / gribs are decoded to avoid the page hanging. Add a loading symbol to the ribbon to show user that data are loading. 
+- Remove word "Local" from version number identifier in ribbon to reduce space. 
+- Show all the icons on the ribbon instead of some being on a drop down. Rationalise the symbols so they make more intuative sense. 
+- Change "Expedition Sources" tab name to "Live Boat Data". 
+- Current gribs do not display correctly. No arrows are shown and the heatmap appears to move when user pans around the map.
+- Add "Now" button to grib dispaly to sync display. 
+- Gre files cannot be accessed as the compression is used to protect files. Do not try to access these in future. 
+- Scale number of barbs displayed to reduce clutter on the display when zoomed out. 
+- Grib backup and grib ache files are very large. Can these be removed when stale automaticlally. 
+- Do not make %AppData% copies of imported grib files. 
+- Look at using netCDF format for storing Grib information instead of grib format. This should be quicker to work with than grb files. Currently for larger files the programme is still hanging after 20 minutes, which is not acceptable. 
+- Grib loading performance needs to be improved. Can gribs be loaded in the background once selected and a cached version for easy access stored? 
+- Can the grib data at the weather stations and along the boat's wind history be automatically cached so they load more quickly. 
+- For the UKV model import, can a connection be established to the UKMO endpoint: https://registry.opendata.aws/met-office-uk-deterministic/?googsrc=ai-uk . Which allows the data to be directly downloaded by the app when requested? 
+- Wind direction arrow from boat data displays 180 degrees wrong. 
+- Boat data can be transmitted in expedition output format if easier to decode than NMEA2000 raw data. Add this as an option. 

@@ -27,16 +27,16 @@ class V071Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).parents[1]
-        cls.page = (root / "src/nightjar_weather/web/index.html").read_text()
-        cls.script = (root / "src/nightjar_weather/web/app.js").read_text()
-        cls.styles = (root / "src/nightjar_weather/web/styles.css").read_text()
+        cls.page = (root / "src/nightjar_weather/web/index.html").read_text(encoding="utf-8")
+        cls.script = (root / "src/nightjar_weather/web/app.js").read_text(encoding="utf-8")
+        cls.styles = (root / "src/nightjar_weather/web/styles.css").read_text(encoding="utf-8")
 
     def test_native_pickers_and_latest_only_controls(self):
         for identifier in ('chooseGribFolder', 'chooseBasemapFolder', 'fileInput', 'scanLatestOnly'):
             self.assertIn('id="' + identifier + '"', self.page)
         self.assertIn('/api/choose-folder', self.script)
         self.assertIn('latest_only:', self.script)
-        self.assertIn('latest_only=body.get("latest_only") is True', Path(__file__).parents[1].joinpath('src/nightjar_weather/server.py').read_text())
+        self.assertIn('latest_only=body.get("latest_only") is True', Path(__file__).parents[1].joinpath('src/nightjar_weather/server.py').read_text(encoding="utf-8"))
 
     def test_explicit_udp_mode_and_unsaved_field_preservation(self):
         self.assertIn('value="udp_listener"', self.page)
@@ -157,7 +157,7 @@ class Nmea2000Tests(unittest.TestCase):
         live.config['input_format'] = 'n2k_standard'
         position = self.standard(129025, struct.pack('<ii', 506000000, -11200000))
         wind = self.standard(130306, struct.pack('<BHHBBB', 1, 1000, 15708, 0xF8, 255, 255))
-        with patch('nightjar_weather.live_expedition.time.monotonic', side_effect=[100, 101, 102, 120]):
+        with patch('nightjar_weather.live_expedition.time.monotonic', side_effect=[100, 101, 102, 162]):
             live._record_line(wind)
             live._record_line(position)
             live._record_line(wind)

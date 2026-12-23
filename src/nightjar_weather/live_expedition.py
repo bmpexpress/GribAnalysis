@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import base64
 import binascii
 import csv
@@ -58,12 +58,15 @@ def _nmea_valid(line: str) -> bool:
         return False
 
 
-# Single-frame PGNs only. The transport envelope is not part of NMEA 2000.
-_N2K_PGNS = {127250, 128267, 129025, 129026, 129029, 129291, 128259, 130306}
+# The transport envelope is not part of NMEA 2000.
+_N2K_PGNS = {127250, 128267, 129025, 129026, 129029, 129291, 128259, 130306, 129284, 129301}
+# PGNs longer than one CAN frame, with their shortest and longest payloads.
+_N2K_MULTI_FRAME = {129029: (43, 223), 129284: (34, 34), 129301: (10, 10)}
 _CAN_COMPACT = re.compile(r"(?:\(\d+(?:\.\d+)?\)\s+)?(?:[\w.-]+\s+)?([0-9A-Fa-f]{8})#([0-9A-Fa-f]{16})")
 
 
-def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
+def _n2k_frame(line: str, input_format: str,
+               assembler: "FastPacketAssembler | None" = None) -> tuple[int, bytes] | None:
     line = line.strip()
     if len(line) > 1024:
         return None
@@ -77,7 +80,11 @@ def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
         pgn = (can_id >> 8) & 0x3FFFF
         if ((can_id >> 16) & 0xFF) < 240:
             pgn &= 0x3FF00  # PDU1: destination is not part of the PGN.
-        return pgn, bytes.fromhex(match[2])
+        data = bytes.fromhex(match[2])
+        if pgn in _N2K_MULTI_FRAME:
+            whole = assembler.add(can_id, pgn, data) if assembler else None
+            return (pgn, whole) if whole else None
+        return pgn, data
     if input_format != "n2k_digital_yacht":
         return None
     parts = line.split(",")
@@ -108,16 +115,47 @@ def _n2k_frame(line: str, input_format: str) -> tuple[int, bytes] | None:
         payload = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error):
         return None
-    # 129029 is a multi-frame PGN. Accept only an already reassembled payload;
-    # never mistake an isolated eight-byte CAN fragment for a complete fix.
-    if pgn == 129029:
-        return (pgn, payload) if 43 <= len(payload) <= 223 else None
-    return (pgn, payload) if len(payload) == 8 else None
+    # Accept only an already reassembled multi-frame payload; never mistake an
+    # isolated eight-byte CAN fragment for a complete message.
+    shortest, longest = _N2K_MULTI_FRAME.get(pgn, (8, 8))
+    return (pgn, payload) if shortest <= len(payload) <= longest else None
 
 
-def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
-    """Decode one supported single-frame PGN. Never treat magnetic/relative wind as true north."""
-    frame = _n2k_frame(line, input_format)
+class FastPacketAssembler:
+    """Joins the CAN frames of NMEA 2000 messages longer than eight bytes."""
+
+    def __init__(self):
+        self.pending: dict[tuple[int, int], dict] = {}
+
+    def add(self, can_id: int, pgn: int, data: bytes) -> bytes | None:
+        """Return the whole message once its last frame has arrived."""
+        sequence, frame = data[0] >> 5, data[0] & 0x1F
+        key = (can_id, sequence)
+        if frame == 0:
+            shortest, longest = _N2K_MULTI_FRAME[pgn]
+            if not shortest <= data[1] <= longest:
+                self.pending.pop(key, None)
+                return None
+            self.pending[key] = {"length": data[1], "next": 1, "data": data[2:]}
+            while len(self.pending) > 32:
+                self.pending.pop(next(iter(self.pending)))
+            return None
+        message = self.pending.get(key)
+        if message is None or message["next"] != frame:
+            self.pending.pop(key, None)  # A frame was lost; wait for the next start.
+            return None
+        message["data"] += data[1:]
+        message["next"] += 1
+        if len(message["data"]) < message["length"]:
+            return None
+        del self.pending[key]
+        return message["data"][:message["length"]]
+
+
+def decode_n2k_line(line: str, input_format: str,
+                    assembler: FastPacketAssembler | None = None) -> tuple[int, dict] | None:
+    """Decode one supported PGN. Never treat magnetic/relative wind as true north."""
+    frame = _n2k_frame(line, input_format, assembler)
     if frame is None:
         return None
     pgn, data = frame
@@ -141,7 +179,29 @@ def decode_n2k_line(line: str, input_format: str) -> tuple[int, dict] | None:
         return math.degrees(value) % 360 if value is not None and value <= 6.2832 else None
 
     values = {}
-    if pgn == 129025:
+    if pgn == 129284:
+        # Waypoint fields have their own names so that they can never be taken
+        # for the position, course or speed of the boat.
+        distance = uint(1, 4, 0.01)
+        closing = int.from_bytes(data[32:34], "little", signed=True)
+        values = {"wp_distance_nm": None if distance is None else distance / 1852,
+                  "wp_bearing": angle(14), "wp_leg_bearing": angle(12),
+                  "wp_bearing_reference": {0: "true", 1: "magnetic"}.get(data[5] & 3),
+                  "wp_origin": uint(16, 4), "wp_destination": uint(20, 4),
+                  "wp_closing_kn": None if closing >= 0x7FFD else closing * 0.01 * KNOTS_PER_MPS}
+        lat_raw, lon_raw = (int.from_bytes(data[at:at + 4], "little", signed=True) for at in (24, 28))
+        if abs(lat_raw) <= 900000000 and abs(lon_raw) <= 1800000000:
+            values.update(wp_lat=lat_raw * 1e-7, wp_lon=lon_raw * 1e-7)
+        seconds, days = uint(6, 4, 0.0001), uint(10, 2)
+        if seconds is not None and days is not None and seconds < 86401:
+            values["wp_eta"] = (datetime(1970, 1, 1, tzinfo=timezone.utc) +
+                                timedelta(days=days, seconds=seconds)).isoformat(timespec="seconds")
+    elif pgn == 129301:
+        time_to_mark = int.from_bytes(data[1:5], "little", signed=True)
+        if time_to_mark < 0x7FFFFFFD:
+            values = {"wp_time_to_mark_s": time_to_mark * 0.001, "wp_mark_type": data[5] & 15,
+                      "wp_mark_id": uint(6, 4)}
+    elif pgn == 129025:
         lat = int.from_bytes(data[:4], "little", signed=True) * 1e-7
         lon = int.from_bytes(data[4:], "little", signed=True) * 1e-7
         if abs(lat) <= 90 and abs(lon) <= 180:
@@ -303,6 +363,8 @@ class LiveExpedition:
         self.status = LiveStatus()
         self.values: dict = {}
         self._pgn_position_at: float | None = None
+        self._seen: dict[str, float] = {}
+        self._assembler = FastPacketAssembler()
         self.raw_packets = deque(maxlen=30)
         self.raw_received = 0
         self.raw_rejected = 0
@@ -316,12 +378,32 @@ class LiveExpedition:
                 for key, value in self.values.items()
                 if key in {"tws", "twd", "tws_gust", "twd_gust", "set", "drift",
                            "lat", "lon", "sog", "cog", "hdg", "aws", "awa", "utc", "depth_m"}
+                or key.startswith("wp_")
             }
+            payload["derived_ground_wind"] = self._derived_ground_wind()
             payload["raw_diagnostics"] = {"received": self.raw_received,
                 "unparsed_lines": self.raw_rejected, "recent": list(self.raw_packets)}
             payload["read_only"] = True
             payload["notice"] = "Nightjar only reads the selected Expedition source; it never sends data or opens a log for writing."
             return payload
+
+    def _derived_ground_wind(self) -> dict | None:
+        """Ground wind from current readings, for display only and never stored.
+
+        The method and its inputs are returned so the value is always shown as a
+        derived one. Only NMEA 2000 input reports when each reading arrived.
+        """
+        if self.config.get("input_format") not in ("n2k_standard", "n2k_digital_yacht"):
+            return None
+        now = time.monotonic()
+        fresh = {key: value for key, value in self.values.items()
+                 if now - self._seen.get(key, float("-inf")) <= 60}
+        inputs = {key: fresh.get(key) for key in ("aws", "awa", "hdg", "sog", "cog", "set", "drift")}
+        if fresh.get("boat_wind_reference") == 4 and fresh.get("hdg") is not None \
+                and fresh.get("boat_twa") is not None and fresh.get("boat_tws") is not None:
+            inputs.update(tws=fresh["boat_tws"], twd=(fresh["hdg"] + fresh["boat_twa"]) % 360)
+        derived = derive_ground_relative_wind(inputs)
+        return {key: derived[key] for key in ("available", "method", "speed_kn", "direction_deg", "missing_inputs")}
 
     def configure(self, config: dict) -> dict:
         mode = str(config.get("mode", "off"))
@@ -342,7 +424,7 @@ class LiveExpedition:
         self.stop()
         with self.lock:
             if input_format != "legacy" or self.config.get("input_format") != "legacy":
-                self.values.clear()
+                self.values.clear(); self._seen.clear()
                 self._pgn_position_at = None
             self.config = clean
             self.raw_packets.clear()
@@ -375,7 +457,7 @@ class LiveExpedition:
                     return
                 observation = observation_from_state(self.values, when)
             else:
-                decoded = decode_n2k_line(line, input_format)
+                decoded = decode_n2k_line(line, input_format, self._assembler)
                 if decoded is None:
                     return
                 pgn, fields = decoded
@@ -385,6 +467,7 @@ class LiveExpedition:
                 if not fields:
                     return
                 self.values.update(fields)
+                self._seen.update(dict.fromkeys(fields, tick))
                 if pgn == 130306 and fields.get("boat_wind_reference") in (3, 4):
                     # True heading from PGN 127250, not magnetic heading.
                     heading = self.values.get("hdg")
@@ -429,7 +512,7 @@ class LiveExpedition:
                     sock.settimeout(1)
                     with self.lock:
                         if self.config.get("input_format") != "legacy":
-                            self.values.clear()
+                            self.values.clear(); self._seen.clear()
                             self._pgn_position_at = None
                         self.status.state = "connected"; self.status.connected = True; self.status.error = None
                     buffer = b""
@@ -460,7 +543,7 @@ class LiveExpedition:
                     sock.settimeout(1)
                     with self.lock:
                         if self.config.get("input_format") != "legacy":
-                            self.values.clear()
+                            self.values.clear(); self._seen.clear()
                             self._pgn_position_at = None
                         self.status.state = "listening"
                         self.status.connected = True

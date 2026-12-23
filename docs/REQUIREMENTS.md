@@ -1,3 +1,9 @@
+# v0.7.7 requirements status
+- Implemented: corrected GRIB decoding, background decode and cache, no raw copies, automatic removal of stale caches, UKV download, stable heatmap, zoom-dependent arrows and barbs, Now button, ribbon icons and loading symbol, chart loading state, axis rounding, Live Boat Data name, arrow direction, separate waypoint fields.
+- Implemented for display only: ground wind derived from water-relative or apparent wind.
+- Not implemented, with reasons in `Known_Issues.md`: Expedition output format, PGN 126720, Windycator and further stations.
+- Position for true-north wind observations must be at most 60 seconds old.
+
 # v0.7.5 requirements status
 - Four-field Expedition !PDGY envelope supported; original seven-field envelope retained.
 - PGN 129025 and complete PGN 129029 position accepted; fragmented 129029 frames and AIS own-vessel identity not yet supported.

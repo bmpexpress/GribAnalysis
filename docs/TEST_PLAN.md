@@ -1,3 +1,14 @@
+# v0.7.7 verification additions
+Automated: `tests/test_v077.py`. Run the suite with and without NumPy. On the laptop:
+1. Start the app and check that the version is v0.7.7 and every tool is on the ribbon.
+2. Scan `C:\ProgramData\Expedition\grib`. Files appear quickly, `.gre` files are not listed and the ribbon shows the loading symbol. Other windows stay usable.
+3. Map AROME with heatmap and barbs. Pan: colours stay in place. Zoom: the number of barbs changes. Compare a few values and directions with Expedition.
+4. Press **Now**. The time moves to the forecast time nearest the present.
+5. Switch between two stations. A loading symbol appears instead of the old chart.
+6. Download UKV for 12 hours and map it.
+7. Restart. Forecasts return without another scan.
+8. Connect live boat data. Check the arrow direction, and compare waypoint and derived ground wind with Expedition.
+
 # v0.7.0 verification additions
 - Assert runtime/package/document version consistency.
 - Cold-load the page with expanded Forecast Layers and prove no `resizeFrame` exception.

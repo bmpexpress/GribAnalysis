@@ -2,7 +2,9 @@
 
 Local-first browser application for importing GRIB2 forecasts, caching permitted marine observations, showing both on an offline map, and comparing forecast wind with measured wind at a selected station.
 
-This repository is the **v0.6.2 map-first analysis build**. It retains the v0.6.1 live Expedition and model-agreement capability, remains local-first and read-only toward Expedition, and opens with the map as the only full workspace surface. Blended/export GRIBs, routing validation, GRIB1 and decryption of Expedition's proprietary `grbenc01` packages are not implemented.
+This is **v0.7.7**. It is read-only toward Expedition and opens with the map as the main workspace. It reads standard GRIB2 files, downloads Met Office UKV on request and compares forecasts with observations. Blended or exported GRIBs, routing validation, GRIB1 and protected `.gre` files are not supported. Weather analysis only; not for navigation.
+
+Install the requirements once with `python -m pip install -r requirements.txt`. The app also runs without them, but decoding is much slower and the UKV download is unavailable. See `CHANGELOG.md` for changes and `Known_Issues.md` for outstanding items.
 
 ## What works in v0.7.1
 
@@ -44,7 +46,7 @@ The 0.7.1 intermediate release adds a system file picker for manual GRIB imports
 - Runs with 0% usable comparison coverage stay in inventory but are omitted from plots, legends and comparison tables with separate outside-grid/no-usable-match reasons. Station selection and the A–Z live table now open as independent hideable windows over the map.
 - Imports GRIB2 files by drag-and-drop and scans a saved external folder without blocking startup when that folder moves.
 - Detects same-name GRIB replacements by SHA-256, reports each scan result, groups files by import batch, shows UTC model run separately from valid time, and persistently includes/excludes files or batches without deletion. A failed replacement retains and labels the prior usable local-state copy.
-- Dependency-free decoder for regular latitude/longitude grids using GRIB2 packing templates 5.0, 5.3 and 5.4.
+- Decoder for regular latitude/longitude grids using GRIB2 packing templates 5.0, 5.3 and 5.4.
 - Tested against the supplied AROME, ICON-D2 and Copernicus NWS samples; unsupported inputs report a specific error.
 - Offline Natural Earth fallback plus calibrated external KAP charts. **Select all charts** indexes coverage, uses intersecting tiles at zoom-appropriate detail, crops to the analysis area and reports skipped tiles. Originals remain outside Git.
 - Valid-time previous/next/play/slider controls that draw decoded U/V wind vectors or scalar field values for the selected forecast and time.
@@ -57,7 +59,7 @@ The 0.7.1 intermediate release adds a system file picker for manual GRIB imports
 
 ## Target computer
 
-Microsoft Surface Pro 12-inch (1st Edition), Qualcomm Snapdragon, ARM64, Windows 11 Home build 26200, approximately 16 GB RAM. The code uses only Python's standard library at runtime, avoiding native GRIB dependencies that may be unavailable on Windows ARM64.
+Microsoft Surface Pro 12-inch (1st Edition), Qualcomm Snapdragon, ARM64, Windows 11 Home build 26200, approximately 16 GB RAM. The code uses Python's standard library plus NumPy and h5py, which both publish Windows ARM64 packages, avoiding native GRIB dependencies that may be unavailable on Windows ARM64.
 
 ## Install on the Surface
 

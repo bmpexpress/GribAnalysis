@@ -4,9 +4,8 @@ Run from the repository root:
   $env:PYTHONPATH = Join-Path $PWD 'src'
   python scripts/benchmark_decode.py "C:\path\to\gribs"
 
-The application deliberately retains one CPU decode worker. This helper records
-whether two workers actually improve elapsed time on the target laptop before a
-future release enables CPU-heavy concurrency.
+Every field is decoded, as the background worker does. With NumPy the app uses up
+to four workers; without it, one.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,16 +30,23 @@ def candidates(folder: Path) -> list[Path]:
     return sorted(output)
 
 
+def decode(path: Path) -> None:
+    for field in inspect_file(path).fields:
+        if field.values is not None:
+            field.values.load()
+            field.values.release()
+
+
 def run(paths: list[Path], workers: int) -> dict:
     gc.collect()
     before = process_memory()
     started = time.perf_counter()
     if workers == 1:
         for path in paths:
-            inspect_file(path)
+            decode(path)
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(inspect_file, paths))
+            list(pool.map(decode, paths))
     return {"seconds": time.perf_counter() - started,
             "memory_before": before, "memory_after": process_memory()}
 

@@ -40,12 +40,6 @@ class V070Tests(unittest.TestCase):
         self.assertIn('id="layerLegends"', self.page)
         self.assertIn('function renderLayerLegends', self.script)
 
-    def test_interpolation_is_vector_safe(self):
-        self.assertIn('function interpolateAt', self.script)
-        self.assertIn('u+=item.point.u_ms*weight', self.script)
-        self.assertIn('v+=item.point.v_ms*weight', self.script)
-        self.assertNotIn('direction_deg*weight', self.script)
-
     def test_barb_rounding_has_five_ten_and_fifty_knot_marks(self):
         self.assertIn('Math.round(speed/5)*5', self.script)
         self.assertIn('while(remaining>=50)', self.script)

@@ -1,3 +1,11 @@
+# v0.7.7 quick guide
+- **Ribbon:** hold the pointer over an icon for its name. The turning ring means data are loading; you can keep working.
+- **Forecasts:** choose files or **Scan now**. Protected `.gre` files are skipped.
+- **Met Office UKV:** in Forecasts, choose the hours ahead and select **Download latest**. Tick the extra box for gust, pressure and temperature; the download is larger.
+- **Now:** moves the map to the forecast time nearest the present.
+- **Live Boat Data:** shows waypoint readings when they are received. Ground wind marked "derived, unvalidated" is for comparison only and is not scored.
+- **Weather analysis only. Not for navigation.**
+
 # v0.7.0 quick guide
 1. Start Nightjar: the map, valid-time control and compact toolbar are the default workspace.
 2. Open **Forecasts**, check **Map** beside any models/runs to display together, and use **Map groups** to hide forecast categories.

@@ -1,3 +1,15 @@
+# Nightjar Weather v0.7.7 release notes
+
+Earlier versions decoded some GRIB files wrongly, including files of the kind Expedition saves. Scan your files again, and do not rely on comparisons or scores made from them with v0.7.6 or earlier.
+
+- Forecasts load in the background and reopen quickly after a restart, without raw copies.
+- Met Office UKV can be downloaded from the Forecasts window.
+- The heatmap stays in place when the map moves, arrows point downwind and their number follows the zoom.
+- All tools are on the ribbon, with a loading symbol.
+- Install the new requirements once: `python -m pip install -r requirements.txt`.
+
+On first start the app deletes its own old GRIB cache and `grib-backups` copies. Original forecast files are not touched. See `CHANGELOG.md` for the full list and `Known_Issues.md` for what is outstanding.
+
 # Nightjar Weather v0.7.1 release notes
 
 The intermediate update adds native GRIB folder browsing, a manual GRIB file picker, and an option to scan only the newest run per model. It also adds a receive-only UDP listener for Expedition (local bind address and port), prevents automatic status updates from resetting unsaved source fields, makes Forecast Layers draggable and hideable, and replaces long toolbar labels with icons and hover titles.

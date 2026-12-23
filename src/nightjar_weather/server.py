@@ -11,8 +11,8 @@ import math
 import mimetypes
 import os
 from pathlib import Path
-import pickle
-import shutil
+import queue
+import re
 import socket
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,8 +23,8 @@ import traceback
 import urllib.parse
 import webbrowser
 
-from . import __version__
-from .grib2 import GribError, GribFile, inspect_file
+from . import __version__, grib_cache, ukv
+from .grib2 import GribError, GribFile, inspect_file, np
 from .kap import KapError, cached_png, inspect_kap
 from .live_expedition import LiveExpedition
 from .providers import STATION_CATALOG, fetch_observations, station_key
@@ -37,7 +37,11 @@ BASEMAP_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".kap"}
 MAX_COMPARISON_HOURS = 48
 MAX_MATCH_DELTA_MINUTES = 90
 MAX_IO_WORKERS = 4
-GRIB_CACHE_SCHEMA = 3
+GRIB_STALE_HOURS = 72
+DEFAULT_GRIB_FOLDER = Path(r"C:\ProgramData\Expedition\grib")
+# Files written by versions up to 0.7.6, removed at startup.
+LEGACY_CACHE_NAME = re.compile(r"v[1-3]-[0-9a-f]{64}\.(pickle|tmp)")
+LEGACY_BACKUP_NAME = re.compile(r"[0-9a-f]{12}-[0-9a-f]{12}-.+")
 MAX_BASEMAP_TILES = 24
 MAP_PRESETS = [
     {"id": "channel", "label": "English Channel", "bounds": [-6.5, 48.0, 2.5, 52.0]},
@@ -120,7 +124,6 @@ class Application:
         self.import_dir.mkdir(parents=True, exist_ok=True)
         self.report_dir.mkdir(parents=True, exist_ok=True)
         self.basemap_cache_dir.mkdir(parents=True, exist_ok=True)
-        self.grib_backup_dir.mkdir(parents=True, exist_ok=True)
         self.grib_cache_dir.mkdir(parents=True, exist_ok=True)
         self.store = Store(state_dir / "nightjar.db")
         self.live_expedition = LiveExpedition(self.store, self.log_error)
@@ -146,9 +149,16 @@ class Application:
         self.stop_event = threading.Event()
         self.tasks: dict[str, dict] = {}
         self._background_started = False
+        self._decode_queue: queue.Queue = queue.Queue()
+        self._cache_lock = threading.Lock()
+        self._ukv_lock = threading.Lock()
+        self._new_caches: set[str] = set()  # Written but not yet in the inventory.
         self._basemap_index_file = state_dir / "basemap-index.json"
         self._load_persisted_basemap_index()
         configured = self.store.get_setting("grib_folder")
+        if not configured and DEFAULT_GRIB_FOLDER.is_dir():
+            configured = str(DEFAULT_GRIB_FOLDER)
+            self.store.set_setting("grib_folder", configured)
         if configured:
             path = Path(configured).expanduser()
             self.grib_folder_available = path.is_dir()
@@ -199,9 +209,15 @@ class Application:
                 return
             self._background_started = True
         threading.Thread(target=self._startup_load, name="nightjar-startup", daemon=True).start()
+        threading.Thread(target=self._decode_worker, name="nightjar-decode", daemon=True).start()
 
     def _startup_load(self) -> None:
-        retained = [path for path in self.import_dir.iterdir() if path.is_file()]
+        self._remove_legacy_copies()
+        self._prune_grib_cache()
+        self._restore_cached_forecasts()
+        # Raw files kept by versions up to 0.7.6. New imports keep no raw copy.
+        retained = [path for path in self.import_dir.iterdir()
+                    if path.is_file() and str(path.resolve()) not in self.files]
         replay_path = self.store.get_setting("replay_source_path", "")
         total = (len(retained) +
                  (1 if self.store.get_setting("basemap_folder", "") else 0) +
@@ -212,7 +228,7 @@ class Application:
         for path in retained:
             self._set_task("startup", filename=path.name, completed=completed)
             try:
-                self.import_grib(path, copy=False, source_kind="retained import")
+                self.import_grib(path, source_kind="retained import")
             except Exception as exc:
                 self.log_error(f"startup:import:{path.name}", exc)
             completed += 1
@@ -261,50 +277,166 @@ class Application:
         return digest.hexdigest()
 
     def _cached_grib_path(self, fingerprint: str) -> Path:
-        return self.grib_cache_dir / f"v{GRIB_CACHE_SCHEMA}-{fingerprint}.pickle"
+        return grib_cache.cache_path(self.grib_cache_dir, fingerprint)
 
-    def _inspect_cached(self, path: Path, fingerprint: str) -> GribFile:
-        started = time.perf_counter()
-        memory_before = process_memory().get("current_bytes")
-        memo = self._grib_by_fingerprint.get(fingerprint)
-        if memo is not None:
-            self.load_metrics.append({"name": path.name, "cache": "memory", "seconds": 0.0,
-                                      "memory_delta_bytes": 0})
-            return memo
-        cache = self._cached_grib_path(fingerprint)
-        cache_kind = "cold"
-        if cache.is_file():
-            try:
-                with cache.open("rb") as handle:
-                    item = pickle.load(handle)
-                if isinstance(item, GribFile):
-                    item.path = path
-                    self._grib_by_fingerprint[fingerprint] = item
-                    after = process_memory().get("current_bytes")
-                    self.load_metrics.append({"name": path.name, "cache": "disk",
-                        "seconds": round(time.perf_counter() - started, 4),
-                        "memory_delta_bytes": (after - memory_before) if after and memory_before else None})
-                    self.load_metrics[:] = self.load_metrics[-100:]
-                    return item
-            except Exception as exc:
-                self.log_error(f"grib-cache:{path.name}", exc)
-                cache.unlink(missing_ok=True)
-        item = inspect_file(path)
-        self._grib_by_fingerprint[fingerprint] = item
-        temporary = cache.with_suffix(".tmp")
-        try:
-            with temporary.open("wb") as handle:
-                pickle.dump(item, handle, protocol=pickle.HIGHEST_PROTOCOL)
-            atomic_replace_with_retry(temporary, cache)
-        except Exception as exc:
-            self.log_error(f"grib-cache-write:{path.name}", exc)
-            temporary.unlink(missing_ok=True)
+    def _record_load(self, name: str, kind: str, started: float, memory_before: int | None) -> None:
         after = process_memory().get("current_bytes")
-        self.load_metrics.append({"name": path.name, "cache": cache_kind,
+        self.load_metrics.append({"name": name, "cache": kind,
             "seconds": round(time.perf_counter() - started, 4),
             "memory_delta_bytes": (after - memory_before) if after and memory_before else None})
         self.load_metrics[:] = self.load_metrics[-100:]
+
+    def _inspect_cached(self, path: Path, fingerprint: str) -> GribFile:
+        """Inventory of a forecast; values are decoded later, when needed."""
+        started = time.perf_counter()
+        memory_before = process_memory().get("current_bytes")
+        memo = self._grib_by_fingerprint.get(fingerprint)
+        if memo is not None and (memo.path == path or grib_cache.is_cached(memo)):
+            self._record_load(path.name, "memory", started, memory_before)
+            return memo
+        cache = self._cached_grib_path(fingerprint)
+        item, kind = None, "disk"
+        if cache.is_file():
+            try:
+                item = grib_cache.read(cache, path)
+            except Exception as exc:
+                self.log_error(f"grib-cache:{path.name}", exc)
+                cache.unlink(missing_ok=True)
+        if item is None:
+            item, kind = inspect_file(path), "cold"
+        self._grib_by_fingerprint[fingerprint] = item
+        self._record_load(path.name, kind, started, memory_before)
         return item
+
+    # ----- decoded cache -------------------------------------------------
+    def _remove_legacy_copies(self) -> None:
+        """Delete raw backups and pickled caches written by versions up to 0.7.6."""
+        for folder, pattern in ((self.grib_cache_dir, LEGACY_CACHE_NAME),
+                                (self.grib_backup_dir, LEGACY_BACKUP_NAME)):
+            if not folder.is_dir():
+                continue
+            for path in folder.iterdir():
+                if path.is_file() and pattern.fullmatch(path.name):
+                    try:
+                        path.unlink()
+                    except OSError as exc:
+                        self.log_error(f"cleanup:{path.name}", exc)
+
+    @staticmethod
+    def _older_than(value: str | None, hours: float) -> bool:
+        if not value:
+            return False
+        when = datetime.fromisoformat(value)
+        return datetime.now(timezone.utc) - when > timedelta(hours=hours)
+
+    def _prune_grib_cache(self) -> None:
+        """Delete decoded caches that are unused or belong to old forecasts."""
+        with self.lock:
+            active = {self.file_meta.get(key, {}).get("fingerprint") for key in self.files}
+            wanted = {meta.get("fingerprint") for meta in self.file_meta.values()
+                      if not (self._older_than(meta.get("valid_to"), GRIB_STALE_HOURS) and
+                              self._older_than(meta.get("imported_at"), GRIB_STALE_HOURS))}
+            for fingerprint in list(self._grib_by_fingerprint):
+                if fingerprint not in active | wanted:
+                    del self._grib_by_fingerprint[fingerprint]
+        keep = {self._cached_grib_path(value).name for value in active | wanted if value}
+        keep |= {self._cached_grib_path(value).name for value in self._new_caches}
+        with self._cache_lock:
+            for path in self.grib_cache_dir.glob("*.njwx"):
+                if path.name not in keep:
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass  # Still being read; the next clean-up removes it.
+
+    def _restore_cached_forecasts(self) -> None:
+        """Reopen forecasts decoded earlier, without listing the external folder."""
+        for key, meta in list(self.file_meta.items()):
+            cache = self._cached_grib_path(str(meta.get("fingerprint")))
+            if key in self.files or not cache.is_file():
+                continue
+            try:
+                if meta.get("source_stamp"):
+                    info = Path(key).stat()
+                    if [info.st_size, info.st_mtime_ns] != meta["source_stamp"]:
+                        continue
+                item = self._inspect_cached(Path(key), meta["fingerprint"])
+                with self.lock:
+                    self.files[key] = item
+            except FileNotFoundError:
+                continue
+            except Exception as exc:
+                self.log_error(f"startup:cache:{Path(key).name}", exc)
+
+    def _sample_points(self) -> list[tuple[float, float]]:
+        """Stations and recent boat positions, looked up while a field is decoded."""
+        enabled = self.enabled_station_keys()
+        points = [(station.latitude, station.longitude) for station in STATION_CATALOG
+                  if station.key in enabled]
+        boat = {(round(row["latitude"], 2), round(row["longitude"], 2))
+                for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT")
+                if row.get("latitude") is not None and row.get("longitude") is not None}
+        return points + sorted(boat)
+
+    def _store_decoded(self, item: GribFile, fingerprint: str, name: str, task_id: str) -> None:
+        """Decode a whole forecast into the compact cache and switch to it."""
+        path = self._cached_grib_path(fingerprint)
+        self._new_caches.add(fingerprint)
+        self._set_task(task_id, label="Prepare forecast", filename=name, completed=0,
+                       total=len(item.fields), state="running", message="")
+        try:
+            with self._cache_lock:
+                grib_cache.write(item, path, self._sample_points(),
+                                 lambda done, total: self._set_task(task_id, completed=done, total=total))
+                grib_cache.attach(item, path)
+        except Exception:
+            self._set_task(task_id, label="Forecast could not be prepared", state="error")
+            raise
+        self._set_task(task_id, label="Forecasts ready", filename="", state="complete")
+
+    def _queue_decode(self, key: str) -> None:
+        if self._background_started:
+            self._decode_queue.put(key)
+
+    def _decode_worker(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                key = self._decode_queue.get(timeout=1)
+            except queue.Empty:
+                continue
+            with self.lock:
+                item = self.files.get(key)
+                meta = dict(self.file_meta.get(key, {}))
+            # A forecast that ended long ago is read from its source when opened,
+            # which avoids storing something the clean-up would remove.
+            if (isinstance(item, GribFile) and not grib_cache.is_cached(item) and
+                    not self._older_than(meta.get("valid_to"), GRIB_STALE_HOURS)):
+                try:
+                    self._store_decoded(item, meta["fingerprint"], meta.get("source_name") or item.path.name,
+                                        "grib-decode")
+                except Exception as exc:
+                    self.log_error(f"decode:{Path(key).name}", exc)
+            if self._decode_queue.empty():
+                self._warm_boat_history()
+
+    def _warm_boat_history(self) -> None:
+        """Look up forecast wind along the boat's recent track before it is asked for."""
+        try:
+            rows = [row for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT")
+                    if row.get("wind_speed_kn") is not None]
+            with self.lock:
+                files = self._included_files()
+            for _key, item in files:
+                extent = item.extent
+                for row in rows:
+                    if self.stop_event.is_set():
+                        return
+                    if extent and extent[0] <= row["longitude"] <= extent[2] and \
+                            extent[1] <= row["latitude"] <= extent[3]:
+                        item.wind_at(row["latitude"], row["longitude"],
+                                     datetime.fromisoformat(row["observed_at"].replace("Z", "+00:00")))
+        except Exception as exc:
+            self.log_error("boat-history", exc)
 
     @staticmethod
     def _batch_id(now: datetime | None = None) -> str:
@@ -313,15 +445,13 @@ class Application:
     def _persist_grib_inventory(self) -> None:
         self.store.set_setting("grib_inventory", self.file_meta)
 
-    def import_grib(self, path: str | Path, copy: bool = True,
-                    source_kind: str = "upload", batch_id: str | None = None,
-                    fingerprint: str | None = None, item: GribFile | None = None) -> dict:
+    def import_grib(self, path: str | Path, source_kind: str = "upload",
+                    batch_id: str | None = None, fingerprint: str | None = None,
+                    item: GribFile | None = None) -> dict:
+        """Add a forecast to the inventory. The source file is never copied."""
         source = Path(path)
-        destination = self.import_dir / source.name if copy else source
-        if copy:
-            shutil.copy2(source, destination)
-        resolved = str(destination.resolve())
-        fingerprint = fingerprint or self._file_fingerprint(destination)
+        resolved = str(source.resolve())
+        fingerprint = fingerprint or self._file_fingerprint(source)
         previous = self.file_meta.get(resolved)
         batch_id = batch_id or self._batch_id()
         if previous and previous.get("fingerprint") == fingerprint and resolved in self.files:
@@ -329,33 +459,61 @@ class Application:
             result["scan_status"] = "unchanged"
             return result
         try:
-            item = item or self._inspect_cached(destination, fingerprint)
-            item.path = destination
+            item = item or self._inspect_cached(source, fingerprint)
+            item.path = source
         except Exception as exc:
             self.log_error(f"import:{source.name}", exc)
-            if copy:
-                destination.unlink(missing_ok=True)
             raise
-        backup_path = None
-        if not copy:
-            backup_name = f"{hashlib.sha256(resolved.encode()).hexdigest()[:12]}-{fingerprint[:12]}-{destination.name}"
-            backup = self.grib_backup_dir / backup_name
-            if not backup.exists():
-                shutil.copy2(destination, backup)
-            backup_path = str(backup)
+        source_stamp = None
+        if source.is_file():
+            info = source.stat()
+            source_stamp = [info.st_size, info.st_mtime_ns]
         imported_at = datetime.now(timezone.utc).isoformat()
         meta = {"fingerprint": fingerprint, "source_path": resolved,
-                "source_name": destination.name, "source_kind": source_kind,
+                "source_name": source.name, "source_kind": source_kind,
                 "imported_at": imported_at, "timestamp_kind": "Imported at",
-                "batch_id": batch_id, "backup_path": backup_path,
+                "batch_id": batch_id, "source_stamp": source_stamp,
+                "valid_to": max(field.valid_time for field in item.fields).isoformat(),
                 "replacement_error": None, "previous_usable": False}
         with self.lock:
             self.files[resolved] = item
             self.file_meta[resolved] = meta
             self._persist_grib_inventory()
+        self._new_caches.discard(fingerprint)
+        self._queue_decode(resolved)
         result = self.file_summary(item, resolved)
         result["scan_status"] = "replaced" if previous else "loaded"
         return result
+
+    # ----- Met Office UKV ------------------------------------------------
+    def start_ukv_download(self, hours: int, extras: bool) -> None:
+        """Begin one user-requested download; progress is shown as a task."""
+        reason = ukv.availability()["reason"]
+        if reason:
+            raise ValueError(reason)
+        if not self._ukv_lock.acquire(blocking=False):
+            raise ValueError("A UKV download is already running")
+        threading.Thread(target=self._ukv_download, args=(hours, extras),
+                         name="nightjar-ukv", daemon=True).start()
+
+    def _ukv_download(self, hours: int, extras: bool) -> None:
+        task = "ukv-download"
+        try:
+            self._set_task(task, label="Download Met Office UKV", filename="", completed=0,
+                           total=1, state="running", message="Finding the latest run")
+            item = ukv.download(hours, extras, self.stop_event, lambda done, total, name: self._set_task(
+                task, completed=done, total=total, filename=name, message=""))
+            name = item.path.name
+            fingerprint = hashlib.sha256(f"ukv|{name}|{len(item.fields)}|{time.time_ns()}".encode()).hexdigest()
+            self._store_decoded(item, fingerprint, name, "ukv-prepare")
+            self.import_grib(self.import_dir / name, source_kind="Met Office UKV",
+                             fingerprint=fingerprint, item=item)
+            self._set_task(task, label="Met Office UKV ready", filename=name, state="complete")
+        except Exception as exc:
+            self.log_error("ukv", exc)
+            self._set_task(task, label="Met Office UKV failed", state="error", message=str(exc))
+        finally:
+            self._ukv_lock.release()
 
     def scan_folder(self, folder: str, task_id: str = "grib-scan",
                     latest_only: bool = False) -> list[dict]:
@@ -382,10 +540,12 @@ class Application:
         candidates = []
         for child in children:
             try:
+                # Expedition .gre files are protected and are deliberately ignored.
+                if child.suffix.lower() == ".gre":
+                    continue
                 if child.is_file() and child.stat().st_size >= 16:
                     with child.open("rb") as handle:
-                        prefix = handle.read(16)
-                        if prefix.startswith(b"GRIB") or prefix.startswith(b"grbenc01"):
+                        if handle.read(4) == b"GRIB":
                             candidates.append(child)
             except OSError as exc:
                 self.log_error(f"scan-list:{child.name}", exc)
@@ -393,9 +553,8 @@ class Application:
         batch_id = self._batch_id()
         self._set_task(task_id, label="Scan GRIB folder now", completed=0,
                        total=len(candidates), state="running", filename="")
-        # Hashing is I/O-bound and benefits from a small bounded pool. Decoding is
-        # deliberately serial: the benchmark helper must demonstrate a gain on
-        # the target laptop before CPU-heavy concurrency is enabled.
+        # Hashing is I/O-bound and benefits from a small bounded pool. The scan
+        # itself reads metadata only; values are decoded by the background worker.
         fingerprints: dict[Path, str | Exception] = {}
         with ThreadPoolExecutor(max_workers=min(MAX_IO_WORKERS, max(1, len(candidates)))) as pool:
             future_paths = {pool.submit(self._file_fingerprint, child): child for child in candidates}
@@ -445,10 +604,11 @@ class Application:
                 if previous and previous.get("fingerprint") == fingerprint:
                     if resolved not in self.files:
                         self.files[resolved] = self._inspect_cached(child, fingerprint)
+                        self._queue_decode(resolved)
                     result = self.file_summary(self.files[resolved], resolved)
                     result["scan_status"] = "unchanged"
                 else:
-                    result = self.import_grib(child, copy=False, source_kind="folder scan",
+                    result = self.import_grib(child, source_kind="folder scan",
                                               batch_id=batch_id)
                 summaries.append(result)
             except Exception as exc:
@@ -459,16 +619,19 @@ class Application:
                 if previous:
                     previous["replacement_error"] = f"{type(exc).__name__}: {exc}"
                     previous["previous_usable"] = True
-                    backup = Path(previous.get("backup_path") or "")
-                    if backup.is_file():
-                        try:
-                            backup_fingerprint = self._file_fingerprint(backup)
-                            self.files[resolved] = self._inspect_cached(backup, backup_fingerprint)
-                            retained = True
-                        except Exception as backup_exc:
-                            self.log_error(f"backup:{child.name}", backup_exc)
-                    elif resolved in self.files:
+                    current = self.files.get(resolved)
+                    cache = self._cached_grib_path(str(previous.get("fingerprint")))
+                    if current is not None and grib_cache.is_cached(current):
                         retained = True
+                    elif cache.is_file():
+                        try:
+                            self.files[resolved] = grib_cache.read(cache, child)
+                            retained = True
+                        except Exception as cache_exc:
+                            self.log_error(f"grib-cache:{child.name}", cache_exc)
+                    if not retained:
+                        # Its values were still in the file that has been replaced.
+                        self.files.pop(resolved, None)
                     self._persist_grib_inventory()
                 summaries.append({"name": child.name, "path": resolved,
                                   "scan_status": "replacement_failed",
@@ -477,6 +640,7 @@ class Application:
                 self._set_task(task_id, completed=index)
         summaries.extend(skipped)
         self.scan_results = summaries
+        self._prune_grib_cache()
         self._set_task(task_id, label="GRIB folder scan complete", filename="",
                        completed=len(candidates), total=len(candidates), state="complete",
                        message=f"{len(candidates)} forecast files checked; {len(skipped)} older runs skipped")
@@ -485,6 +649,10 @@ class Application:
     @staticmethod
     def forecast_id(item: GribFile, fingerprint: str = "") -> str:
         return hashlib.sha256(f"{item.path.resolve()}|{fingerprint}".encode("utf-8")).hexdigest()[:16]
+
+    def _file_id(self, key: str) -> str:
+        fingerprint = self.file_meta.get(key, {}).get("fingerprint", "")
+        return hashlib.sha256(f"{key}|{fingerprint}".encode("utf-8")).hexdigest()[:16]
 
     def file_summary(self, item: GribFile, key: str | None = None) -> dict:
         key = key or str(item.path.resolve())
@@ -500,7 +668,7 @@ class Application:
         category = ("marine" if any(name in layers for name in ("currents", "waves"))
                     else "wind" if any(name in layers for name in ("wind", "gust"))
                     else "other")
-        return {"id": hashlib.sha256(f"{key}|{meta.get('fingerprint', '')}".encode("utf-8")).hexdigest()[:16],
+        return {"id": self._file_id(key),
                 "name": meta.get("source_name") or item.path.name,
                 "path": str(item.path), "model": item.model,
                 "centre": getattr(item, "centre", None), "reference_time": item.reference_time.isoformat(),
@@ -533,13 +701,14 @@ class Application:
     def _forecast_by_id(self, forecast_id: str) -> GribFile:
         with self.lock:
             item = next((candidate for key, candidate in self._included_files()
-                         if self.file_summary(candidate, key)["id"] == forecast_id), None)
+                         if self._file_id(key) == forecast_id), None)
         if item is None:
             raise ValueError("The selected forecast is no longer loaded")
         return item
 
     def forecast_map(self, forecast_id: str, valid_time: str,
-                     layers: list[str] | None = None) -> dict:
+                     layers: list[str] | None = None,
+                     bounds: list[float] | None = None) -> dict:
         item = self._forecast_by_id(forecast_id)
         try:
             when = datetime.fromisoformat(valid_time.replace("Z", "+00:00"))
@@ -550,7 +719,8 @@ class Application:
                     "model": item.model, **item.map_layer(when)}
         return {"forecast_id": forecast_id, "name": item.path.name,
                 "model": item.model, "valid_time": when.isoformat(),
-                "overlays": [item.map_layer(when, layer=layer) for layer in layers]}
+                "overlays": [item.map_window(when, layer, tuple(bounds)) if bounds
+                             else item.map_layer(when, layer=layer) for layer in layers]}
 
     def meteogram(self, forecast_id: str, lat: float, lon: float) -> dict:
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -600,7 +770,9 @@ class Application:
                 "last_scan_results": self.scan_results,
                 "tasks": sorted(self.tasks.values(), key=lambda item: item.get("updated_at", ""), reverse=True)[:8],
                 "preferences": preferences, "presets": MAP_PRESETS,
-                "decode_concurrency": {"workers": 1, "status": "serial retained pending target-laptop benchmark"},
+                "decoder": {"numpy": getattr(np, "__version__", None),
+                            "mode": "fast (NumPy)" if np is not None else "slow (NumPy is not installed)"},
+                "ukv": {**ukv.availability(), "running": self._ukv_lock.locked()},
                 "performance": {"memory": process_memory(), "grib_loads": self.load_metrics[-20:],
                                 "decoded_object_cache": len(self._grib_by_fingerprint)},
                 "grib_folder_scan": {"mode": "manual", "automatic": False,
@@ -1060,13 +1232,20 @@ class Application:
         eligible_observations = [obs for obs in observations if obs.get("wind_speed_kn") is not None]
         exclusions["missing_observed_wind"] = len(observations) - len(eligible_observations)
         bases = [f"{item.model} · {item.reference_time:%d %b %H%MZ}" for _key, item in files]
+        labels, wind_ranges = [], []
         for index, (key, item) in enumerate(files):
             base = bases[index]
-            label = base if bases.count(base) == 1 else f"{base} · {self.file_summary(item, key)['name']}"
+            meta = self.file_meta.get(key, {})
+            name = meta.get("source_name") or item.path.name
+            label = base if bases.count(base) == 1 else f"{base} · {name}"
+            labels.append(label)
+            wind_times = [field.valid_time for field in item.fields
+                          if (field.discipline, field.category, field.parameter) in ((0, 2, 2), (0, 2, 3))
+                          and field.values is not None and len(field.values)]
+            wind_ranges.append((min(wind_times), max(wind_times)) if wind_times else None)
             series[label] = []
             evidence[label] = {"model": item.model, "run_time": item.reference_time.isoformat(),
-                               "file": self.file_summary(item, key)["name"],
-                               "batch_id": self.file_summary(item, key)["batch_id"],
+                               "file": name, "batch_id": meta.get("batch_id", "legacy"),
                                "matched": [], "exclusions": {}}
         for obs in observations:
             if obs.get("wind_speed_kn") is None:
@@ -1082,17 +1261,13 @@ class Application:
                 direction_reason = "variable_or_missing"
                 exclusions["direction_variable_or_missing"] += 1
             for index, (key, item) in enumerate(files):
-                base = bases[index]
-                label = base if bases.count(base) == 1 else f"{base} · {self.file_summary(item, key)['name']}"
+                label, wind_range = labels[index], wind_ranges[index]
                 reason = None
                 extent = item.extent
                 if extent and not (extent[0] <= obs["longitude"] <= extent[2]
                                    and extent[1] <= obs["latitude"] <= extent[3]):
                     reason = "outside_model_coverage"
-                wind_times = [field.valid_time for field in item.fields
-                              if (field.discipline, field.category, field.parameter) in ((0, 2, 2), (0, 2, 3))
-                              and field.values]
-                if not reason and (not wind_times or when < min(wind_times) or when > max(wind_times)):
+                if not reason and (not wind_range or not wind_range[0] <= when <= wind_range[1]):
                     reason = "outside_forecast_valid_time"
                 if reason:
                     bucket = evidence[label]["exclusions"]
@@ -1229,6 +1404,7 @@ class Application:
                 self.refresh_observations()
             except Exception:
                 pass
+            self._warm_boat_history()
 
 class Handler(BaseHTTPRequestHandler):
     server_version = f"NightjarWeather/{__version__}"
@@ -1299,7 +1475,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not forecast_id or not valid_time:
                     raise ValueError("forecast and time are required")
                 layers = [value for value in query.get("layers", [""])[0].split(",") if value]
-                return self.json_response(self.app.forecast_map(forecast_id, valid_time, layers or None))
+                bounds = [float(value) for value in query.get("bounds", [""])[0].split(",") if value]
+                if bounds and (len(bounds) != 4 or not all(map(math.isfinite, bounds)) or
+                               bounds[0] >= bounds[2] or bounds[1] >= bounds[3]):
+                    raise ValueError("bounds requires west,south,east,north")
+                return self.json_response(self.app.forecast_map(forecast_id, valid_time, layers or None,
+                                                                bounds or None))
             if parsed.path == "/api/meteogram":
                 query = urllib.parse.parse_qs(parsed.query)
                 forecast_id = query.get("forecast", [""])[0]
@@ -1328,14 +1509,14 @@ class Handler(BaseHTTPRequestHandler):
                         temp.write(chunk); remaining -= len(chunk)
                     temp_path = Path(temp.name)
                 try:
+                    # Only the decoded cache is kept. It is complete before the
+                    # inventory changes, so a failed replacement keeps the old one.
                     named = self.app.import_dir / filename
-                    # Validate the complete temporary payload before replacing a
-                    # same-name retained import.  A failed replacement therefore
-                    # cannot destroy the last usable copy.
                     fingerprint = self.app._file_fingerprint(temp_path)
                     item = self.app._inspect_cached(temp_path, fingerprint)
-                    atomic_replace_with_retry(temp_path, named)
-                    result = self.app.import_grib(named, copy=False, source_kind="upload",
+                    if not grib_cache.is_cached(item):
+                        self.app._store_decoded(item, fingerprint, filename, f"import-{fingerprint[:8]}")
+                    result = self.app.import_grib(named, source_kind="upload",
                                                   fingerprint=fingerprint, item=item)
                 finally:
                     temp_path.unlink(missing_ok=True)
@@ -1344,6 +1525,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json()
                 return self.json_response(self.app.scan_folder(body.get("folder", ""),
                                                                latest_only=body.get("latest_only") is True))
+            if parsed.path == "/api/ukv":
+                body = self.read_json()
+                self.app.start_ukv_download(int(body.get("hours", 24)), body.get("extras") is True)
+                return self.json_response({"started": True}, HTTPStatus.ACCEPTED)
             if parsed.path == "/api/choose-folder":
                 # A native desktop picker can supply the local filesystem path;
                 # browsers themselves cannot disclose a selected folder path.

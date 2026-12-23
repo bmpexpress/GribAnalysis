@@ -101,8 +101,6 @@ body.left-collapsed .map-column{display:grid!important;grid-column:1!important;w
 body{overflow:hidden}
 .topbar{position:relative;z-index:100;height:58px;padding:0 10px;gap:10px}
 .brand{min-width:205px}.toolbar{min-width:0;justify-content:flex-end}.window-shortcut,.toolbar .secondary{padding:7px 9px;white-space:nowrap}
-.window-picker{position:relative}.window-picker>summary{display:grid;place-items:center;list-style:none;cursor:pointer;width:36px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--ink);font-weight:800}.window-picker>summary::-webkit-details-marker{display:none}
-.window-picker-menu{position:absolute;right:0;top:40px;z-index:120;display:grid;gap:5px;width:210px;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--surface);box-shadow:var(--shadow)}.window-picker-menu button{width:100%;text-align:left;background:var(--surface2);color:var(--ink);border:1px solid var(--line)}
 .workspace{position:relative;display:block!important;height:calc(100vh - 58px);padding:7px;overflow:hidden}
 .map-column,.left-collapsed .map-column,body.left-collapsed .map-column{position:absolute;inset:7px;display:block!important;width:auto!important;min-width:0}
 .map-card{width:100%;height:100%;min-height:0;margin:0;overflow:hidden}
@@ -125,7 +123,7 @@ body{overflow:hidden}
 .ranking-head .eyebrow{font-size:10px}.ranking-panel{overflow:auto}.ranking-table{min-width:660px}
 body.ranking-view .analysis-window .plot-pane,body.ranking-view .analysis-window .chart-region,body.ranking-view .analysis-window .evidence-summary{display:none}
 .toast{z-index:200}
-@media(max-width:1300px){.status-strip .clock,.toolbar .utility-action{display:none}.brand{min-width:190px}.window-shortcut{font-size:11px!important}}
+@media(max-width:1300px){.status-strip .clock{display:none}.brand{min-width:190px}.window-shortcut{font-size:11px!important}}
 @media(max-width:1000px){.status-strip{display:none}.toolbar .toolbar-select{display:none}.brand{min-width:auto}.window-shortcut{padding:7px!important}.analysis-window{width:calc(100% - 30px);height:calc(100% - 30px)}.live-weather-window{width:calc(100% - 30px);right:15px}}
 @media(max-width:700px){body{overflow:hidden}.brand small{display:none}.window-shortcut{font-size:0!important;width:34px}.window-shortcut::first-letter{font-size:12px}.toolbar #openScoring{display:none}.workspace{height:calc(100vh - 58px)}.map-column{inset:4px}.map-head{left:9px;right:9px}.map-legend{display:none}.map-head-tools{max-width:58%}.map-buttons #resetMap,.map-buttons #fitForecast,.map-buttons select{display:none}.layer-panel{right:8px;top:56px}.time-controls{left:7px;right:7px}.app-window{left:8px!important;right:auto!important;top:8px!important;bottom:auto!important;translate:none!important;width:calc(100% - 16px)!important;height:calc(100% - 16px)!important;max-width:none;max-height:none;resize:none}.comparison-controls{flex-direction:row}.score-settings{align-items:flex-start}.score-settings>span{margin-left:0}.ranking-table{min-width:620px}}
 
@@ -146,3 +144,15 @@ body.ranking-view .analysis-window .plot-pane,body.ranking-view .analysis-window
 .layer-drag-handle{cursor:move;touch-action:none;user-select:none;flex:1}
 .layer-panel-head{gap:5px}.layer-panel-head .icon{flex:none}
 @media(max-width:700px){.toolbar .window-shortcut{font-size:18px!important}.toolbar #openScoring{display:inline-block!important}.layer-drag-handle{cursor:default}}
+/* v0.7.7: every tool on the ribbon, loading indicators and UKV download. */
+.toolbar{display:flex;align-items:center;gap:5px;flex:none}.toolbar button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.toolbar #stopButton{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;margin-left:4px;padding:6px 9px}
+.status-strip{min-width:0;overflow:hidden}.status-strip .pill{white-space:nowrap}
+.spinner{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:nightjar-spin .9s linear infinite;flex:none;vertical-align:middle}
+.chart-spinner{fill:none;stroke:var(--accent);stroke-width:4;stroke-dasharray:80 40;transform-origin:450px 100px;animation:nightjar-spin .9s linear infinite}
+@keyframes nightjar-spin{to{transform:rotate(360deg)}}
+.loading-copy{display:flex;align-items:center;gap:8px;padding:20px;color:var(--muted)}
+#nowTime{width:auto;padding-left:9px;padding-right:9px}
+.ukv-download select{padding:4px}.ukv-download small{flex-basis:100%}
+@media(max-width:1300px){.toolbar #stopButton span{display:none}}
+@media(max-width:700px){.toolbar{gap:2px;overflow-x:auto;flex:0 1 auto}.brand>div{display:none}}
