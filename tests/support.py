@@ -11,11 +11,14 @@ class TemporaryDirectory(tempfile.TemporaryDirectory):
     """Closes the app's databases first; Windows cannot delete an open file."""
 
     def cleanup(self):
-        for item in gc.get_objects():
-            if isinstance(item, (Store, ReplayIndex)) and item.path.is_relative_to(self.name):
-                item.close()
+        # Select first: a reference to any other object can include a database
+        # statement, and an unreleased statement keeps the closed file open.
+        databases = [item for item in gc.get_objects()
+                     if isinstance(item, (Store, ReplayIndex)) and item.path.is_relative_to(self.name)]
+        for database in databases:
+            database.close()
         gc.collect()
-        for _ in range(100):
+        for _ in range(20):
             try:
                 return super().cleanup()
             except PermissionError:
