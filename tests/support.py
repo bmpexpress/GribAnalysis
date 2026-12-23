@@ -15,7 +15,7 @@ class TemporaryDirectory(tempfile.TemporaryDirectory):
             if isinstance(item, (Store, ReplayIndex)) and item.path.is_relative_to(self.name):
                 item.close()
         gc.collect()
-        for _ in range(20):
+        for _ in range(100):
             try:
                 return super().cleanup()
             except PermissionError:
