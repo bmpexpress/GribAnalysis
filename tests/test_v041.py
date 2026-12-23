@@ -1,5 +1,5 @@
 import json
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,7 +60,7 @@ class V041Tests(unittest.TestCase):
         self.assertIn("not-quality-controlled", row.quality)
 
     def test_direction_matching_wraps_at_north_without_dropping_speed(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             now = datetime(2026, 12, 2, 0, tzinfo=timezone.utc)
             app.store.add_observations([Observation(
@@ -81,7 +81,7 @@ class V041Tests(unittest.TestCase):
             self.assertEqual(summary["sample_count"], 1)
 
     def test_same_name_failed_replacement_retains_previous_usable_backup(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); folder = root / "gribs"; folder.mkdir()
             source = folder / "same.grb2"; source.write_bytes(b"GRIB" + b"A" * 32)
             app = Application(root / "state")
@@ -103,7 +103,7 @@ class V041Tests(unittest.TestCase):
             self.assertIn("replacement is invalid", summary["replacement_error"])
 
     def test_grib_and_batch_exclusions_persist_without_deletion(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             path = Path(tmp) / "keep.grb2"; path.write_bytes(b"GRIB" + b"A" * 32)
             item = fake_grib(path); key = str(path.resolve())
@@ -121,7 +121,7 @@ class V041Tests(unittest.TestCase):
             self.assertIn("B1", restarted.store.get_setting("excluded_grib_batches", []))
 
     def test_select_all_indexes_only_intersecting_calibrated_kap_tiles(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); charts = root / "charts"; charts.mkdir()
             kap_fixture(charts / "solent.kap", -2, 50, -1, 51)
             kap_fixture(charts / "remote.kap", 10, 60, 11, 61)

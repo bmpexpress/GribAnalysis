@@ -3,7 +3,7 @@ import base64
 import json
 import struct
 import socket
-import tempfile
+from support import TemporaryDirectory
 import time
 import unittest
 from datetime import datetime, timezone
@@ -64,7 +64,7 @@ class V071Tests(unittest.TestCase):
             live.configure({'mode': 'udp_listener', 'port': 0})
 
     def test_latest_only_scan_imports_newest_model_run(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             base = Path(tmp)
             folder = base / 'forecasts'
             folder.mkdir()

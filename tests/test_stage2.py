@@ -1,5 +1,5 @@
 import sqlite3
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -64,7 +64,7 @@ class StageTwoTests(unittest.TestCase):
         self.assertEqual(refresh.stations[1].error, "No valid recent rows returned")
 
     def test_old_database_migrates_without_losing_cached_history(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             path = Path(tmp) / "old.db"
             connection = sqlite3.connect(path)
             connection.execute("""CREATE TABLE observations (
@@ -83,7 +83,7 @@ class StageTwoTests(unittest.TestCase):
             self.assertTrue({"wave_height_m", "wave_period_s", "water_temp_c"}.issubset(columns))
 
     def test_disable_retains_history_and_excludes_station_from_refresh(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             now = datetime.now(timezone.utc).replace(microsecond=0)
             cached = Observation(NDBC_PROVIDER, "62103", "Channel Lightship",
@@ -109,7 +109,7 @@ class StageTwoTests(unittest.TestCase):
             self.assertIn("cache", managed["exclusion_reason"].lower())
 
     def test_source_freshness_marks_stale_without_deleting_data(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             old = datetime.now(timezone.utc) - timedelta(hours=5)
             app.store.add_observations([Observation(

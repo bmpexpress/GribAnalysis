@@ -1,4 +1,4 @@
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from datetime import datetime, timezone
 from io import BytesIO
@@ -88,7 +88,7 @@ class ProviderTests(unittest.TestCase):
         self.assertLessEqual(len(m3["upstream_error_excerpt"]), ERROR_EXCERPT_LIMIT)
 
     def test_total_failure_preserves_cached_observations(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             cached = Observation(
                 "Marine Institute IWBNetwork", "M3", "M3", "2026-12-01T19:00:00Z",
@@ -111,7 +111,7 @@ class ProviderTests(unittest.TestCase):
             app.store.connection.close()
 
     def test_partial_refresh_updates_available_stations_and_retains_failed_station_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             app.store.add_observations([Observation(
                 "Marine Institute IWBNetwork", "M3", "M3", "2026-12-01T18:00:00Z",

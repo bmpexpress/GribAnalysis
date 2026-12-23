@@ -56,6 +56,10 @@ class Store:
                 self.connection.execute(f"ALTER TABLE observations ADD COLUMN {name} REAL")
         self.connection.commit()
 
+    def close(self) -> None:
+        with self.lock:
+            self.connection.close()
+
     def add_observations(self, observations: Iterable[Observation]) -> int:
         with self.lock:
             before = self.connection.total_changes

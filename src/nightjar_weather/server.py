@@ -1681,6 +1681,7 @@ def main(argv=None) -> None:
         pass
     finally:
         app.live_expedition.stop(); app.stop_event.set(); server.server_close()
+        app.store.close(); app.replay.close()
         print("Nightjar Weather stopped.")
 
 

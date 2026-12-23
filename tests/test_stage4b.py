@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-import tempfile
+from support import TemporaryDirectory
 import unittest
 
 from nightjar_weather.grib2 import Field, Grid, GribFile
@@ -55,7 +55,7 @@ class StageFourBTests(unittest.TestCase):
         self.assertEqual(catalog["currents"]["units"], "kn")
 
     def test_pointer_values_and_fixed_point_meteogram(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             path = Path(tmp) / "fixture.grb2"
             item = layered_grib(path)
@@ -76,7 +76,7 @@ class StageFourBTests(unittest.TestCase):
         self.assertTrue(all(len(item["bounds"]) == 4 for item in MAP_PRESETS))
 
     def test_latest_run_selection_keeps_one_run_per_model(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             base = datetime(2026, 12, 2, 0, tzinfo=UTC)
             for index in range(2):
@@ -92,7 +92,7 @@ class StageFourBTests(unittest.TestCase):
             self.assertEqual(selected[0][1].reference_time, base + timedelta(hours=6))
 
     def test_preferences_survive_restart(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             state = Path(tmp) / "state"
             first = Application(state)
             first.store.set_setting("display_units", "metric")

@@ -1,6 +1,6 @@
 import json
 import struct
-import tempfile
+from support import TemporaryDirectory
 import threading
 import unittest
 import urllib.request
@@ -59,7 +59,7 @@ def png_rows(payload: bytes):
 
 class StageFourATests(unittest.TestCase):
     def test_startup_without_saved_grib_folder_requests_ui_selection(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             status = app.status()
             self.assertEqual(status["grib_folder"], "")
@@ -68,7 +68,7 @@ class StageFourATests(unittest.TestCase):
             self.assertIn("No GRIB folder is configured", status["grib_folder_message"])
 
     def test_stale_saved_grib_folder_starts_server_and_preserves_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "state"
             stale = root / "moved-gribs"
@@ -105,7 +105,7 @@ class StageFourATests(unittest.TestCase):
             self.assertTrue(any(item["scope"] == "startup:grib_folder" for item in status["errors"]))
 
     def test_valid_external_grib_folder_is_saved_and_reused_after_restart(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             state = root / "state"
             external = root / "external-gribs"
@@ -147,7 +147,7 @@ class StageFourATests(unittest.TestCase):
         self.assertNotIn("key", url.lower())
 
     def test_kap_header_and_rle_decode_to_browser_png(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             path = Path(tmp) / "solent.kap"
             kap_fixture(path)
             chart = inspect_kap(path)
@@ -160,7 +160,7 @@ class StageFourATests(unittest.TestCase):
             self.assertEqual(png_rows(png), b"\x00\x01\x01\x02\x02\x00\x03\x03\x03\x03")
 
     def test_application_indexes_kap_in_place_and_uses_calibration(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             chart_path = root / "charts" / "solent.kap"
             chart_path.parent.mkdir()

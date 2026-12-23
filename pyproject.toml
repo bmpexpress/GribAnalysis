@@ -9,7 +9,7 @@ description = "Local-first GRIB and marine observation comparison app for Nightj
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{name = "Bryn Phillips"}]
-dependencies = ["numpy>=2.3", "h5py>=3.14"]
+dependencies = ["numpy>=2.3", "h5py>=3.14", "tzdata; platform_system == 'Windows'"]
 
 [project.scripts]
 nightjar-weather = "nightjar_weather.server:main"

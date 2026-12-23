@@ -4,7 +4,7 @@ import math
 import shutil
 import struct
 import subprocess
-import tempfile
+from support import TemporaryDirectory
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -110,7 +110,7 @@ def write_wind(path, reference=None, hours=3, codes=WITH_GAPS):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+        temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.tmp = Path(temporary.name)
 

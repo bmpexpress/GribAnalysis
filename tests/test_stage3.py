@@ -1,7 +1,7 @@
 import json
 import shutil
 import subprocess
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,7 +39,7 @@ class StageThreeTests(unittest.TestCase):
         self.assertNotIn("sisters", station.station_name.lower())
 
     def test_evidence_layer_uses_actual_times_and_scores_common_samples(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             now = datetime(2026, 12, 1, 22, 0, tzinfo=timezone.utc)
             times = [now - timedelta(hours=2), now - timedelta(hours=1)]
@@ -73,7 +73,7 @@ class StageThreeTests(unittest.TestCase):
             self.assertEqual(result["evidence"]["ranking"]["common_sample_count"], 2)
 
     def test_selected_window_changes_returned_observations(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             now = datetime(2026, 12, 1, 22, 0, tzinfo=timezone.utc)
             app.store.add_observations([
@@ -88,7 +88,7 @@ class StageThreeTests(unittest.TestCase):
             self.assertEqual(len(app.comparison("62103", 6, now=now)["observations"]), 2)
 
     def test_external_basemap_is_scanned_in_place_with_explicit_bounds(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             nested = root / "Solent"
             nested.mkdir()

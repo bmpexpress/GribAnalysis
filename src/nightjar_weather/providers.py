@@ -7,6 +7,7 @@ offline source of truth.
 from __future__ import annotations
 
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -531,28 +532,28 @@ def fetch_aviation_weather(stations: Iterable[str] = DEFAULT_AWC_STATIONS, hours
     earliest = end - timedelta(hours=hours)
     definitions = {station.station_id: station for station in STATION_CATALOG
                    if station.provider == AWC_PROVIDER}
-    results: list[StationFetchResult] = []
-    for station_id in stations:
+
+    def fetch(station_id: str) -> StationFetchResult:
         url = build_awc_url(station_id, hours)
         definition = definitions.get(station_id)
         if definition is None:
-            results.append(StationFetchResult(station_id, url, None, [], "Unknown METAR station"))
-            continue
+            return StationFetchResult(station_id, url, None, [], "Unknown METAR station")
         try:
             status, body = _request_text(url, opener, timeout)
             if status is None or not 200 <= status < 300:
-                results.append(StationFetchResult(station_id, url, status, [],
-                                                  f"Unexpected HTTP status {status}", _excerpt(body)))
-                continue
+                return StationFetchResult(station_id, url, status, [],
+                                          f"Unexpected HTTP status {status}", _excerpt(body))
             observations = parse_awc_json(body.decode("utf-8-sig"), definition, earliest)
             if not observations:
-                results.append(StationFetchResult(station_id, url, status, [],
-                                                  "No valid recent METAR rows returned", _excerpt(body)))
-            else:
-                results.append(StationFetchResult(station_id, url, status, observations))
+                return StationFetchResult(station_id, url, status, [],
+                                          "No valid recent METAR rows returned", _excerpt(body))
+            return StationFetchResult(station_id, url, status, observations)
         except Exception as exc:
-            results.append(_failure(station_id, url, exc))
-    return AviationWeatherRefresh(results)
+            return _failure(station_id, url, exc)
+
+    # Each request takes seconds, so a few run together; results keep their order.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return AviationWeatherRefresh(list(pool.map(fetch, stations)))
 
 
 def fetch_met_eireann(stations: Iterable[str] = DEFAULT_MET_EIREANN_STATIONS, hours: int = 48,

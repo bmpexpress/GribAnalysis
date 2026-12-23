@@ -1,4 +1,4 @@
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +8,7 @@ from nightjar_weather.server import Application
 
 class Version051Tests(unittest.TestCase):
     def test_startup_never_scans_configured_grib_directory(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             gribs = root / "gribs"
             gribs.mkdir()
@@ -22,7 +22,7 @@ class Version051Tests(unittest.TestCase):
             self.assertFalse(status["grib_folder_scan"]["automatic"])
 
     def test_tile_selection_fills_view_with_adjacent_different_scales(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             charts = root / "charts"
             charts.mkdir()

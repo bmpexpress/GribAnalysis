@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-import tempfile
+from support import TemporaryDirectory
 import time
 import unittest
 
@@ -24,7 +24,7 @@ def usable_grib(path: Path) -> GribFile:
 
 class ReliabilityRegressionTests(unittest.TestCase):
     def test_constructor_does_not_decode_retained_gribs_before_server_can_open(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             state = Path(tmp) / "state"
             imports = state / "imports"
             imports.mkdir(parents=True)
@@ -35,7 +35,7 @@ class ReliabilityRegressionTests(unittest.TestCase):
             self.assertEqual(app.files, {})
 
     def test_unchanged_scan_reuses_decoded_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root / "gribs"
             folder.mkdir()
@@ -50,7 +50,7 @@ class ReliabilityRegressionTests(unittest.TestCase):
             self.assertEqual(inspect.call_count, 1)
 
     def test_same_name_replacement_is_detected_by_content_fingerprint(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root / "gribs"
             folder.mkdir()
@@ -66,7 +66,7 @@ class ReliabilityRegressionTests(unittest.TestCase):
             self.assertNotEqual(first[0]["fingerprint"], second[0]["fingerprint"])
 
     def test_progress_reports_task_filename_and_measurement(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             app._set_task("fixture", label="Decode forecasts", filename="run.grb2",
                           completed=2, total=5, state="running")
@@ -75,7 +75,7 @@ class ReliabilityRegressionTests(unittest.TestCase):
             self.assertEqual((task["completed"], task["total"]), (2, 5))
 
     def test_zero_coverage_is_excluded_from_comparison_not_inventory(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             path = Path(tmp) / "outside.grb2"
             item = usable_grib(path)

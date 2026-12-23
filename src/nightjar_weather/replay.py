@@ -75,6 +75,11 @@ class ReplayIndex:
         self.connection.commit()
 
     @staticmethod
+
+    def close(self) -> None:
+        with self.lock:
+            self.connection.close()
+
     def _source_id(digest: str) -> str:
         return digest[:24]
 

@@ -27,8 +27,12 @@
 #### Stations
 - Added Greenwich, Sandettie, E1 and Brittany (NDBC), and Alderney, Exeter, Newquay, Culdrose, Cherbourg and Brest airports (Aviation Weather Center).
 
+- Airport reports are fetched four at a time, so the added stations do not slow a refresh.
+- Met Éireann stations now work on Windows, which needs the `tzdata` package for Irish local time.
+
 #### Dependencies and tests
-- New: `requirements.txt` with NumPy and h5py.
+- New: `requirements.txt` with NumPy, h5py and, on Windows, `tzdata`.
+- Databases are closed when the app stops.
 - Removed three duplicate test files and outdated checks; added `tests/test_v077.py`.
 
 ### v0.7.6 - Expedition decoding diagnostics and relative wind

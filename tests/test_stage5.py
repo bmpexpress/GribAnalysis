@@ -1,6 +1,6 @@
 import hashlib
 import os
-import tempfile
+from support import TemporaryDirectory
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -61,7 +61,7 @@ class StageFiveTests(unittest.TestCase):
         self.assertTrue(missing["missing_inputs"])
 
     def test_replay_index_is_persistent_sparse_and_source_immutable(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); source = root / "logfile.csv"; replay_fixture(source)
             before = (source.stat().st_size, source.stat().st_mtime_ns, source_sha256(source))
             index = ReplayIndex(root / "state" / "replay.db")
@@ -81,7 +81,7 @@ class StageFiveTests(unittest.TestCase):
             self.assertTrue(timeline["points"][-1]["missing_inputs"])
 
     def test_replay_start_and_source_restore_after_restart(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); source = root / "logfile.csv"; replay_fixture(source)
             state = root / "state"; app = Application(state)
             configured = app.configure_replay({"path": str(source)})
@@ -94,7 +94,7 @@ class StageFiveTests(unittest.TestCase):
             self.assertEqual(status["summary"]["source_sha256"], source_sha256(source))
 
     def test_store_serializes_concurrent_settings_and_status_reads(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp) / "state")
             errors = []
             def worker(index):
@@ -109,7 +109,7 @@ class StageFiveTests(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_windows_style_replace_retries_and_preserves_old_destination_on_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); source = root / "new.tmp"; destination = root / "forecast.grib2"
             source.write_text("new"); destination.write_text("old")
             calls = []
@@ -131,7 +131,7 @@ class StageFiveTests(unittest.TestCase):
             self.assertTrue(source.exists())
 
     def test_basemap_index_reuses_unchanged_charts_and_returns_viewport_bounds(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp); charts = root / "charts"; charts.mkdir()
             kap_fixture(charts / "west.kap", -2.0, -1.0)
             kap_fixture(charts / "east.kap", -1.0, 0.0)

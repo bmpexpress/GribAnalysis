@@ -1,4 +1,4 @@
-import tempfile
+from support import TemporaryDirectory
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -24,7 +24,7 @@ class V061Tests(unittest.TestCase):
         self.assertEqual(observation.wind_direction_deg, 240.0)
 
     def test_overlap_ranking_uses_only_shared_observation_times(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             app = Application(Path(tmp))
             now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
             times = [now - timedelta(hours=2), now - timedelta(hours=1)]
@@ -47,7 +47,7 @@ class V061Tests(unittest.TestCase):
             self.assertLess(models["First"]["rank"], models["Second"]["rank"])
 
     def test_encrypted_expedition_ukv_is_identified_with_actionable_message(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             sample = Path(tmp) / "EX_UM_UKV.gre.txt"
             sample.write_bytes(b"grbenc01" + bytes(range(32)))
             with self.assertRaisesRegex(GribError, "encrypted GRIB package"):
