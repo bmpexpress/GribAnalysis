@@ -79,7 +79,6 @@ class ReplayIndex:
             self.connection.close()
 
     @staticmethod
-
     def _source_id(digest: str) -> str:
         return digest[:24]
 
