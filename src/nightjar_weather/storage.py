@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -47,6 +47,7 @@ class Store:
                 PRIMARY KEY(provider, station_id, observed_at)
             );
             CREATE INDEX IF NOT EXISTS idx_observation_time ON observations(observed_at);
+            CREATE TABLE IF NOT EXISTS boat_track (at TEXT PRIMARY KEY, latitude REAL NOT NULL, longitude REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
         """)
         # Add Stage 2 fields without replacing existing user observation history.
@@ -83,15 +84,37 @@ class Store:
             return self.connection.total_changes - before
 
     def latest(self, hours: int = 48, station_id: str | None = None,
-               now: datetime | None = None) -> list[dict]:
+               now: datetime | None = None, per_minute: bool = False) -> list[dict]:
+        """Recent observations; with ``per_minute``, the last one in each minute."""
         cutoff = (now or datetime.now(timezone.utc)).timestamp() - hours * 3600
         query = "SELECT * FROM observations WHERE CAST(strftime('%s', observed_at) AS INTEGER) >= ?"
         args: list[object] = [int(cutoff)]
         if station_id:
             query += " AND station_id = ?"; args.append(station_id)
+        if per_minute:
+            # SQLite takes the other columns from the row that holds the maximum.
+            query = query.replace("*", "*, MAX(observed_at) AS last_in_minute") + \
+                " GROUP BY provider, station_id, substr(observed_at, 1, 16)"
         query += " ORDER BY observed_at ASC"
         with self.lock:
             return [dict(row) for row in self.connection.execute(query, args)]
+
+    def add_track_point(self, at: datetime, latitude: float, longitude: float) -> None:
+        with self.lock:
+            self.connection.execute("INSERT OR REPLACE INTO boat_track VALUES (?,?,?)",
+                                    (at.astimezone(timezone.utc).isoformat(), latitude, longitude))
+            self.connection.commit()
+
+    def boat_track(self, hours: int, now: datetime | None = None) -> list[tuple[str, float, float]]:
+        """Boat positions in time order, including those stored with older wind readings."""
+        since = ((now or datetime.now(timezone.utc)) - timedelta(hours=hours)).isoformat()
+        with self.lock:
+            return [tuple(row) for row in self.connection.execute("""
+            SELECT at, latitude, longitude FROM boat_track WHERE at >= :since
+            UNION SELECT MAX(observed_at), latitude, longitude FROM observations
+            WHERE station_id = 'EXPEDITION_BOAT' AND observed_at >= :since
+            GROUP BY substr(observed_at, 1, 16) ORDER BY 1
+        """, {"since": since})]
 
     def stations(self) -> list[dict]:
         with self.lock:

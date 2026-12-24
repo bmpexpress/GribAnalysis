@@ -26,6 +26,7 @@ from .replay import REPLAY_FIELDS
 from .storage import Observation
 
 KNOTS_PER_MPS = 1.9438444924406
+TRACK_SECONDS = 10  # Least time between stored track points.
 GUST_WINDOW_SECONDS = 600
 # Boat observations stored by v0.7.7 and earlier under these labels hold wind
 # relative to the water, which must not be compared with forecast ground wind.
@@ -424,6 +425,7 @@ class LiveExpedition:
         self._assembler = FastPacketAssembler()
         self._gusts: deque = deque()  # Falling speeds, so the first is the highest.
         self._gusts_since: float | None = None
+        self._track_last: tuple | None = None  # Time and position of the last track point.
         self.raw_packets = deque(maxlen=30)
         self.raw_received = 0
         self.raw_rejected = 0
@@ -480,6 +482,20 @@ class LiveExpedition:
         while self._gusts and self._gusts[-1][1] <= speed:
             self._gusts.pop()
         self._gusts.append((now, speed, direction))
+
+    def _track_point(self, at: datetime) -> tuple | None:
+        """A new point for the boat's track, if it has moved and enough time has passed."""
+        position = self.values.get("lat"), self.values.get("lon")
+        if None in position:
+            return None
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        if self._track_last is not None:
+            last_at, *last_position = self._track_last
+            if tuple(last_position) == position or abs((at - last_at).total_seconds()) < TRACK_SECONDS:
+                return None
+        self._track_last = (at, *position)
+        return self._track_last
 
     def _calculated_gust(self) -> dict | None:
         """Highest ground wind of the last ten minutes. Calculated here, not by Expedition."""
@@ -610,6 +626,9 @@ class LiveExpedition:
             self.status.messages += 1; self.status.last_message_at = now.isoformat()
             if observation:
                 self._note_ground_wind(observation.wind_speed_kn, observation.wind_direction_deg, tick)
+            track_point = self._track_point(when or now)
+        if track_point:
+            self.store.add_track_point(*track_point)
         if observation:
             self.store.add_observations([observation])
             with self.lock:

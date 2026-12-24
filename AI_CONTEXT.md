@@ -1,9 +1,9 @@
-# Current implementation context — v0.7.8
+# Current implementation context — v0.7.9
 This section takes precedence over the historical sections below.
 - Runtime: Python 3.11+ (3.12 to 3.14 recommended on Windows ARM64), with NumPy and h5py. Both imports are optional in code: without NumPy the pure-Python decoder is used; without either, UKV download reports why it is unavailable. Keep both decoder paths giving the same values.
 - `grib2.py`: `inspect_file` reads metadata only. `Field.values` is a `LazyValues`; use `Field.data()` or `value_at()`, never assume a list. Decoded fields share a 256 MB cache. A source whose size or time changed raises `SourceUnavailable` and must be scanned again.
 - `grib_cache.py`: decoded cache `v4-<sha256>.njwx`, compressed per field with an index. Chosen over NetCDF because single fields read back in milliseconds and it needs no native library. Change the version if the layout changes.
-- `ukv.py`: anonymous HTTPS from the Met Office AWS bucket, only when the user asks. Regridded from Lambert azimuthal equal-area to 0.025 x 0.02 degrees. Keep the attribution. Requests use a generic client name and no personal details.
+- `ukv.py`: anonymous HTTPS from the Met Office AWS bucket, only when the user asks. Regridded from Lambert azimuthal equal-area to 0.025 x 0.02 degrees. Only the area of the map view is fetched, through `RemoteFile`; HDF5 files are opened one at a time under a lock and always closed. Keep the attribution. Requests use a generic client name and no personal details.
 - `server.py`: one background decode worker. No raw copies of imported files. Startup never lists the external GRIB folder; it restores caches for files already known. `/api/forecast-map` accepts `bounds=w,s,e,n` and returns a grid; without it the older points format is returned. `POST /api/ukv` starts a download.
 - `web/field_render.js`: pure functions for sampling, heatmap, contours, arrow lattice and axis labels; tested with Node. Draw from grid positions, never from screen positions.
 - Wind arrows point downwind. Vectors interpolate U and V, never degrees.
@@ -12,11 +12,14 @@ This section takes precedence over the historical sections below.
 - **Boat wind is water wind.** TWS/TWD (channels 5 and 6) from the boat are relative to the water, not the ground. Forecasts are ground wind. Ground wind is GWD (channel 94) and GWS (channel 95), identified from a capture on 23 December 2026: water wind plus set and drift matched them within 0.02 kn and 0.1°. Never compare or score water wind against a forecast as if it were ground wind. `ground_wind()` applies the order: GWD/GWS, water wind plus current, apparent wind. Boat rows stored by v0.7.7 and earlier are recognised by quality label (`WATER_WIND_QUALITIES`) and left out of comparisons; never reuse those labels.
 - Expedition also sends lines beginning `E,` and `X,`. They are not boat data and are ignored.
 - Expedition input stays receive-only. Never write to Expedition files, database, configuration or connections. The GRIB folder is read-only. Do not try to open `.gre` files.
-- `kap.py`: `open_tiles` cuts a chart into 512-pixel PNG tiles at full size and each halving, in one `.tiles` file in the app's cache. `web/basemap_tiles.js` chooses the tiles; `app.js` loads and releases them.
+- `chart_tiles.py`: `ChartPreparer` runs `kap.build_tiles` in helper processes (spawn), with charts on screen first. `get` returns None while a chart is being prepared; never wait for it in a request. Helpers end if the app disappears.
+- `kap.py`: `build_tiles` cuts a chart into 512-pixel PNG tiles at full size and each halving, in one `.tiles` file in the app's cache. `web/basemap_tiles.js` chooses the tiles and their loading order; `app.js` loads, retries and releases them.
 - `web/point_chart.js` draws Fixed Point Forecast. Forecast data keep current direction as "from"; the page shows "towards" through `NightjarPointChart.direction`.
-- `overall_agreement`: equal weight for each station that every scored forecast has in common; the boat is excluded.
+- `overall_agreement`: equal weight for each station that every scored forecast has in common; the boat is excluded and returned separately as `boat`, with one reading a minute.
+- `boat_track` holds the received track. `track_segments` breaks the line at gaps and impossible jumps.
+- Page close: `/api/page-closed` starts a timer; any later GET keeps the app running.
 - `remove_grib` deletes only the app's decoded cache, never the source file.
-- Rollback copies of the 0.7.7 files are in `.old/pre_0.7.8`.
+- Rollback copies of the 0.7.8 files are in `.old/pre_0.7.9`.
 - Unresolved items are in `Known_Issues.md`.
 
 ### v0.7.6 - Expedition decoding diagnostics and relative wind

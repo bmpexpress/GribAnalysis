@@ -162,3 +162,6 @@ body.ranking-view .analysis-window .plot-pane,body.ranking-view .analysis-window
 .file-item.compact{grid-template-columns:18px 42px minmax(0,1fr) 24px}.remove-grib{align-self:center;padding:2px 6px;color:var(--muted)}.remove-grib:hover{color:var(--danger)}
 .button-pair{display:flex;gap:6px}
 .file-item.compact .remove-grib{width:24px;min-width:0;height:24px;padding:0;border:0;background:transparent;font-size:15px}#overallPanel .ranking-table th:first-child,#overallPanel .ranking-table td:first-child{text-align:left}#overallPanel .ranking-table th:nth-child(2),#overallPanel .ranking-table td:nth-child(2){text-align:right}
+/* v0.7.9: live input rows, boat score. */
+.live-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0}.live-actions button{width:100%;margin:0}.expedition-live .live-status{margin:8px 0;font-size:11px}.expedition-live .track-setting{margin:10px 0}.expedition-readout small{font-size:10px;line-height:1.35}
+.ukv-download small{display:block;font-size:10px;line-height:1.4}.boat-score{margin-top:22px}

@@ -25,7 +25,8 @@ import webbrowser
 
 from . import __version__, grib_cache, ukv
 from .grib2 import GribError, GribFile, inspect_file, np
-from .kap import KapError, cached_png, inspect_kap, open_tiles
+from .chart_tiles import ChartPreparer
+from .kap import KapError, cached_png, inspect_kap
 from .live_expedition import LiveExpedition, is_water_wind
 from .providers import STATION_CATALOG, fetch_observations, station_key
 from .replay import ReplayIndex
@@ -43,6 +44,7 @@ DEFAULT_GRIB_FOLDER = Path(r"C:\ProgramData\Expedition\grib")
 LEGACY_CACHE_NAME = re.compile(r"v[1-3]-[0-9a-f]{64}\.(pickle|tmp)")
 LEGACY_BACKUP_NAME = re.compile(r"[0-9a-f]{12}-[0-9a-f]{12}-.+")
 MAX_BASEMAP_TILES = 24
+MAX_PREPARED_CHARTS = 100  # Prepared ahead of use; the others when first shown.
 MAP_PRESETS = [
     {"id": "channel", "label": "English Channel", "bounds": [-6.5, 48.0, 2.5, 52.0]},
     {"id": "irish-sea", "label": "Irish Sea", "bounds": [-7.0, 51.5, -2.5, 55.8]},
@@ -113,6 +115,36 @@ def atomic_replace_with_retry(source: Path, destination: Path,
     raise last
 
 
+def track_segments(points: list[tuple[str, float, float]], gap_minutes: float = 15) -> list[list[list[float]]]:
+    """Lines to draw for a track: [longitude, latitude] pairs, broken where data are missing.
+
+    Points under about 25 m apart are left out. The line is also broken where the
+    boat would have moved faster than 100 knots, such as after a simulated position.
+    """
+    segments: list[list[list[float]]] = []
+    previous = kept = None
+    for at, latitude, longitude in points:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        if previous is not None:
+            seconds = (when - previous[0]).total_seconds()
+            moved = math.hypot((latitude - previous[1]) * 60,
+                               (longitude - previous[2]) * 60 * math.cos(math.radians(latitude)))
+            if seconds > gap_minutes * 60 or moved > .05 + seconds / 36:
+                if kept != previous[1:]:
+                    segments[-1].append([previous[2], previous[1]])
+                previous = None
+        if previous is None:
+            segments.append([[longitude, latitude]])
+            kept = latitude, longitude
+        elif math.hypot(latitude - kept[0], (longitude - kept[1]) * math.cos(math.radians(latitude))) * 60 >= .0135:
+            segments[-1].append([longitude, latitude])
+            kept = latitude, longitude
+        previous = when, latitude, longitude
+    if previous is not None and kept != previous[1:]:
+        segments[-1].append([previous[2], previous[1]])
+    return [segment for segment in segments if len(segment) > 1]
+
+
 class Application:
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir
@@ -127,6 +159,8 @@ class Application:
         self.grib_cache_dir.mkdir(parents=True, exist_ok=True)
         self.store = Store(state_dir / "nightjar.db")
         self.live_expedition = LiveExpedition(self.store, self.log_error)
+        self.charts = ChartPreparer(self.basemap_cache_dir, self._chart_progress,
+                                    lambda name, exc: self.log_error(f"chart:{name}", exc))
         self.replay = ReplayIndex(state_dir / "replay.db")
         self.files: dict[str, GribFile] = {}
         self._grib_by_fingerprint: dict[str, GribFile] = {}
@@ -146,7 +180,6 @@ class Application:
         self.lock = threading.RLock()
         self.scan_lock = threading.RLock()
         self.basemap_lock = threading.RLock()
-        self._chart_lock = threading.Lock()  # One chart is cut into tiles at a time.
         self.stop_event = threading.Event()
         self.tasks: dict[str, dict] = {}
         self._background_started = False
@@ -375,7 +408,7 @@ class Application:
         points = [(station.latitude, station.longitude) for station in STATION_CATALOG
                   if station.key in enabled]
         boat = {(round(row["latitude"], 2), round(row["longitude"], 2))
-                for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT")
+                for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT", per_minute=True)
                 if row.get("latitude") is not None and row.get("longitude") is not None}
         return points + sorted(boat)
 
@@ -423,7 +456,8 @@ class Application:
     def _warm_boat_history(self) -> None:
         """Look up forecast wind along the boat's recent track before it is asked for."""
         try:
-            rows = [row for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT")
+            rows = [row for row in self.store.latest(hours=MAX_COMPARISON_HOURS, station_id="EXPEDITION_BOAT",
+                                                   per_minute=True)
                     if row.get("wind_speed_kn") is not None and not is_water_wind(row)]
             with self.lock:
                 files = self._included_files()
@@ -487,23 +521,24 @@ class Application:
         return result
 
     # ----- Met Office UKV ------------------------------------------------
-    def start_ukv_download(self, hours: int, extras: bool) -> None:
+    def start_ukv_download(self, hours: int, extras: bool, bounds: list[float] | None = None) -> None:
         """Begin one user-requested download; progress is shown as a task."""
         reason = ukv.availability()["reason"]
         if reason:
             raise ValueError(reason)
+        area = ukv.download_area(bounds)
         if not self._ukv_lock.acquire(blocking=False):
             raise ValueError("A UKV download is already running")
-        threading.Thread(target=self._ukv_download, args=(hours, extras),
+        threading.Thread(target=self._ukv_download, args=(hours, extras, area),
                          name="nightjar-ukv", daemon=True).start()
 
-    def _ukv_download(self, hours: int, extras: bool) -> None:
+    def _ukv_download(self, hours: int, extras: bool, area: tuple) -> None:
         task = "ukv-download"
         try:
             self._set_task(task, label="Download Met Office UKV", filename="", completed=0,
                            total=1, state="running", message="Finding the latest run")
             item = ukv.download(hours, extras, self.stop_event, lambda done, total, name: self._set_task(
-                task, completed=done, total=total, filename=name, message=""))
+                task, completed=done, total=total, filename=name, message=""), area=area)
             name = item.path.name
             fingerprint = hashlib.sha256(f"ukv|{name}|{len(item.fields)}|{time.time_ns()}".encode()).hexdigest()
             self._store_decoded(item, fingerprint, name, "ukv-prepare")
@@ -807,7 +842,9 @@ class Application:
 
     def index_basemaps(self, task_id: str = "basemap-index") -> dict:
         with self.basemap_lock:
-            return self._index_basemaps(task_id)
+            result = self._index_basemaps(task_id)
+        self._prepare_charts()
+        return result
 
     def _index_basemaps(self, task_id: str = "basemap-index") -> dict:
         folder_text = self.store.get_setting("basemap_folder", "")
@@ -1030,6 +1067,8 @@ class Application:
         remaining.sort(key=lambda tile: (scale_distance(tile), centre_distance(tile), tile["name"]))
         selected.extend(remaining[:max(0, MAX_BASEMAP_TILES - len(selected))])
         selected.sort(key=lambda tile: (tile.get("scale") or target_scale), reverse=True)
+        if self._background_started and status.get("enabled"):
+            self.charts.prepare((Path(status["folder"]).expanduser() / tile["name"] for tile in selected), first=True)
         same_scale.sort(key=lambda tile: (
             ((tile["bounds"][0] + tile["bounds"][2]) / 2 - centre_lon) ** 2 +
             ((tile["bounds"][1] + tile["bounds"][3]) / 2 - centre_lat) ** 2,
@@ -1066,6 +1105,8 @@ class Application:
                 raise ValueError("Analysis bounds are invalid")
             self.store.set_setting("basemap_analysis_bounds", values)
         selected_status = self.basemap_status()
+        if body.get("enabled") or "select_all" in body or "analysis_bounds" in body:
+            self._prepare_charts()
         if "bounds" in body and selected_status.get("format") != "KAP":
             values = [float(value) for value in body["bounds"]]
             if len(values) != 4:
@@ -1099,14 +1140,31 @@ class Application:
         _chart, rendered = cached_png(path, self.basemap_cache_dir)
         return rendered
 
-    def basemap_tile(self, name: str, level: int, x: int, y: int) -> bytes:
-        """One small PNG of a chart; the chart is cut into tiles on first use."""
+    def basemap_tile(self, name: str, level: int, x: int, y: int) -> bytes | None:
+        """One small PNG of a chart, or None while the chart is being prepared."""
         path = self.basemap_path(name)
         if path.suffix.lower() != ".kap":
             raise ValueError("Only KAP charts are divided into tiles")
-        with self._chart_lock:
-            tiles = open_tiles(path, self.basemap_cache_dir)
-        return tiles.read(level, x, y)
+        tiles = self.charts.get(path)
+        return None if tiles is None else tiles.read(level, x, y)
+
+    def _chart_progress(self, finished: int, total: int, name: str) -> None:
+        self._set_task("chart-tiles", label="Prepare charts" if finished < total else "Charts ready",
+                       filename=name, completed=finished, total=total,
+                       state="running" if finished < total else "complete", message="")
+
+    def _prepare_charts(self) -> None:
+        """Prepare the charts of the analysis area before they are looked at, broadest first."""
+        status = self.basemap_status(include_tiles=True)
+        if not (self._background_started and status.get("enabled") and status.get("select_all")):
+            return
+        charts = sorted(status["tiles"], key=lambda tile: -(tile.get("scale") or 0))[:MAX_PREPARED_CHARTS]
+        self.charts.clear_background()
+        self.charts.prepare(Path(status["folder"]).expanduser() / tile["name"] for tile in charts)
+
+    def boat_track(self, hours: int, now: datetime | None = None) -> dict:
+        hours = max(1, min(MAX_COMPARISON_HOURS, int(hours)))
+        return {"hours": hours, "segments": track_segments(self.store.boat_track(hours, now))}
 
     def replay_status(self) -> dict:
         source_path = self.store.get_setting("replay_source_path", "")
@@ -1255,7 +1313,8 @@ class Application:
         matches = [station for station in STATION_CATALOG if station.station_id == station_id]
         if matches and all(station.key not in self.enabled_station_keys() for station in matches):
             raise ValueError("This station is disabled and excluded from comparison")
-        stored = self.store.latest(hours=hours, station_id=station_id, now=window_end)
+        stored = self.store.latest(hours=hours, station_id=station_id, now=window_end,
+                                   per_minute=station_id == "EXPEDITION_BOAT")
         observations = [row for row in stored if not is_water_wind(row)]
         with self.lock:
             files = list(self._included_files())
@@ -1420,7 +1479,7 @@ class Application:
         """Mean agreement of each forecast over the stations common to all of them.
 
         Every station has the same weight. The boat is left out because it is not
-        a weather station.
+        a weather station; the score along its track is given separately.
         """
         now = now or datetime.now(timezone.utc)
         enabled = self.enabled_station_keys()
@@ -1447,7 +1506,16 @@ class Application:
                    "direction": mean(series, "direction_score"), "station_count": len(found)}
                   for series, found in scores.items()]
         models.sort(key=lambda item: (-(item["agreement"] or 0), item["series"]))
+        track = self.comparison("EXPEDITION_BOAT", hours, now=now, mae_limit_kn=mae_limit_kn,
+                                maae_limit_deg=maae_limit_deg)
+        ranking = track["evidence"]["ranking"]["common_sample_count"]
+        boat = [{"series": item["series"], "model": item["model"], "agreement": item["agreement_score"],
+                 "speed": item["speed_score"], "direction": item["direction_score"],
+                 "reading_count": item["sample_count"]}
+                for item in track["evidence"]["models"] if item["agreement_score"] is not None]
+        boat.sort(key=lambda item: (-item["agreement"], item["series"]))
         return {"hours": max(3, min(MAX_COMPARISON_HOURS, int(hours))), "models": models,
+                "boat": {"models": boat, "readings": len(track["observations"]), "common_readings": ranking},
                 "common_stations": sorted(names[station] for station in common)}
 
     def report(self) -> Path:
@@ -1504,6 +1572,7 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length) or b"{}")
 
     def do_GET(self) -> None:
+        self.server.last_request = time.monotonic()
         parsed = urllib.parse.urlparse(self.path)
         try:
             if parsed.path == "/api/status":
@@ -1542,8 +1611,13 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/basemap-tile":
                 query = urllib.parse.parse_qs(parsed.query)
                 level, x, y = (int(query.get(key, ["-1"])[0]) for key in ("level", "x", "y"))
-                return self.bytes_response(self.app.basemap_tile(query.get("name", [""])[0], level, x, y),
-                                           "image/png", "no-store")
+                tile = self.app.basemap_tile(query.get("name", [""])[0], level, x, y)
+                if tile is None:
+                    return self.json_response({"preparing": True}, HTTPStatus.ACCEPTED)
+                return self.bytes_response(tile, "image/png", "no-store")
+            if parsed.path == "/api/boat-track":
+                query = urllib.parse.parse_qs(parsed.query)
+                return self.json_response(self.app.boat_track(int(query.get("hours", ["24"])[0])))
             if parsed.path == "/api/basemap-tiles":
                 query = urllib.parse.parse_qs(parsed.query)
                 bounds = [float(value) for value in query.get("bounds", [""])[0].split(",")]
@@ -1612,7 +1686,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response(self.app.remove_grib(str(self.read_json().get("id", ""))))
             if parsed.path == "/api/ukv":
                 body = self.read_json()
-                self.app.start_ukv_download(int(body.get("hours", 24)), body.get("extras") is True)
+                self.app.start_ukv_download(int(body.get("hours", 24)), body.get("extras") is True,
+                                            body.get("bounds"))
                 return self.json_response({"started": True}, HTTPStatus.ACCEPTED)
             if parsed.path == "/api/choose-folder":
                 # A native desktop picker can supply the local filesystem path;
@@ -1707,6 +1782,9 @@ class Handler(BaseHTTPRequestHandler):
                                             "preferences": self.app.status()["preferences"]})
             if parsed.path == "/api/report":
                 path = self.app.report(); return self.json_response({"saved_to": str(path)})
+            if parsed.path == "/api/page-closed":
+                self.json_response({"ok": True})
+                self.server.stop_unless_reopened(); return
             if parsed.path == "/api/shutdown":
                 self.json_response({"stopping": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -1744,6 +1822,24 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, address, handler, app):
         super().__init__(address, handler); self.app = app
+        self.last_request = time.monotonic()
+
+    def stop_unless_reopened(self, seconds: float = 8.0) -> None:
+        """Stop after the page closes, unless it was reloaded or is open in another tab.
+
+        An open page asks for the status every two seconds. Requests in the first
+        second can be left over from the page that closed.
+        """
+        closed = time.monotonic()
+
+        def check() -> None:
+            if self.last_request <= closed + min(1.0, seconds / 8):
+                self.app.stop_event.set()
+                self.shutdown()
+
+        timer = threading.Timer(seconds, check)
+        timer.daemon = True
+        timer.start()
 
 
 def main(argv=None) -> None:
@@ -1770,7 +1866,7 @@ def main(argv=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        app.live_expedition.stop(); app.stop_event.set(); server.server_close()
+        app.live_expedition.stop(); app.stop_event.set(); app.charts.stop(); server.server_close()
         app.store.close(); app.replay.close()
         print("Nightjar Weather stopped.")
 

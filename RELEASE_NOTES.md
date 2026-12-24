@@ -1,3 +1,13 @@
+# Nightjar Weather v0.7.9 release notes
+
+- Charts appear sooner and sharper, and are prepared in the background.
+- The UKV download covers only the current map view. Stations and boat positions outside that view cannot be compared with it.
+- The boat's track is drawn on the map and scored against the forecasts, separately from the stations.
+- Reloading the page no longer stops the app.
+- GRIB2 packing template 5.2 is supported.
+
+No new requirements. After the first start with a chart folder, the app prepares charts in the background for a while. See `CHANGELOG.md` and `Known_Issues.md`.
+
 # Nightjar Weather v0.7.8 release notes
 
 Boat scores from v0.7.7 and earlier compared wind over the water with forecast wind over the ground. They should not be relied on. v0.7.8 scores Expedition's ground wind and leaves the older boat readings out.

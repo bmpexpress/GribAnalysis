@@ -1,3 +1,6 @@
+# v0.7.9 requirements status
+The eight items agreed after the v0.7.8 laptop test are implemented. Checks on the Surface are listed in `TEST_PLAN.md`; open points are in `Known_Issues.md`.
+
 # v0.7.8 requirements status
 Everything requested in the v0.7.7 review is implemented. Checks on the Surface are listed in `TEST_PLAN.md`; open points are in `Known_Issues.md`.
 

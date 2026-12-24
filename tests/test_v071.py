@@ -22,6 +22,9 @@ class MemoryStore:
     def add_observations(self, rows):
         self.items.extend(rows)
 
+    def add_track_point(self, *point):
+        pass
+
 
 class V071Tests(unittest.TestCase):
     @classmethod

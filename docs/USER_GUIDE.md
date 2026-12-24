@@ -1,3 +1,10 @@
+# v0.7.9 quick guide
+- **Charts:** when charts are being prepared, the top of the page shows progress. You can keep working; the area you are looking at is done first.
+- **Met Office UKV:** move the map to the area you want, then select **Download latest**. Only that area is downloaded. Stations and boat positions outside it cannot be compared with the forecast.
+- **Boat track:** in Live Boat Data, choose Off or the last 6, 24 or 48 hours.
+- **Boat track agreement:** open the scoring matrix. The boat has its own table below the stations. **Show boat readings** opens the comparison for the boat.
+- **Closing:** the app stops about eight seconds after its last page closes. Reloading the page is safe.
+
 # v0.7.8 quick guide
 - **Boat wind:** Expedition's TWS/TWD are over the water. Nightjar scores ground wind (GWD/GWS). In Expedition's Tx options, keep GWD, GWS, TWD, TWS, set, drift, heading, COG, SOG and position selected.
 - **Boat symbol:** solid red points along the true heading; white with a red outline points along COG.
@@ -66,7 +73,7 @@ The chart remains exploratory: it does not interpolate between grid points/times
 
 ## Shutdown and recovery
 
-Use **Stop app**. Data already committed to SQLite and imported copies remain available after restart. Closing or reloading the browser page attempts the same stop request; an abrupt browser or Windows termination may not deliver it, so use Stop app when possible.
+Use **Stop app**. Data already committed to SQLite and imported copies remain available after restart. Closing the browser page attempts the same stop request, and reloading it does not stop the app; an abrupt browser or Windows termination may not deliver it, so use Stop app when possible.
 
 ## Troubleshooting
 

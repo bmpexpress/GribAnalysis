@@ -39,13 +39,15 @@ def _section(number, body):
 
 
 def complex_sections(codes, missing_mode, order=2, group=7):
-    """Independent encoder for template 5.3; None is a missing point."""
+    """Independent encoder for template 5.3, or 5.2 with order 0; None is a missing point."""
     present = [code for code in codes if code is not None]
-    if order == 1:
+    if order == 0:
+        steps = present
+    elif order == 1:
         steps = [0] + [b - a for a, b in zip(present, present[1:])]
     else:
         steps = [0, 0] + [c - 2 * b + a for a, b, c in zip(present, present[1:], present[2:])]
-    low = min(steps[order:])
+    low = min(steps[order:]) if order else 0
     steps = iter([0] * order + [step - low for step in steps[order:]])
     residuals = [None if code is None else next(steps) for code in codes]
     refs, widths, lengths, body = [], [], [], ""
@@ -66,10 +68,10 @@ def complex_sections(codes, missing_mode, order=2, group=7):
     packed = bytes(int(body[i:i + 8], 2) for i in range(0, len(body), 8))
     template = (struct.pack(">f", 10.0) + _signed(-1, 2) + _signed(1, 2) + bytes([ref_bits, 0, 1, missing_mode])
                 + bytes(8) + struct.pack(">I", len(refs)) + bytes([0, 5]) + struct.pack(">I", 0)
-                + bytes([1]) + struct.pack(">I", lengths[-1]) + bytes([4, order, 3]))
-    descriptors = b"".join(_signed(value, 3) for value in [*present[:order], low])
+                + bytes([1]) + struct.pack(">I", lengths[-1]) + bytes([4, order, 3][:3 if order else 1]))
+    descriptors = b"".join(_signed(value, 3) for value in [*present[:order], low]) if order else b""
     data = descriptors + _bits(refs, ref_bits) + _bits(widths, 5) + _bits(lengths, 4) + packed
-    return _section(5, struct.pack(">IH", len(codes), 3) + template), _section(7, data)
+    return _section(5, struct.pack(">IH", len(codes), 3 if order else 2) + template), _section(7, data)
 
 
 def simple_sections(codes, bits=11):

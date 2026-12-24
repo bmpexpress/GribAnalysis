@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 import re
 import struct
+import threading
 import time
 import zlib
 
@@ -202,7 +203,7 @@ def decode_kap_png(path: str | Path) -> tuple[KapChart, bytes]:
 def _png(width: int, height: int, colour_type: int, rows: bytes, palette: bytes = b"") -> bytes:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, colour_type, 0, 0, 0)
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + (_chunk(b"PLTE", palette) if palette else b"") +
-            _chunk(b"IDAT", zlib.compress(rows, 6)) + _chunk(b"IEND", b""))
+            _chunk(b"IDAT", zlib.compress(rows, 3)) + _chunk(b"IEND", b""))
 
 
 def _source_key(source: Path) -> str:
@@ -313,50 +314,72 @@ def _thinned_levels(chart: KapChart, data: bytes, emit) -> None:
 
 
 _open_tiles: OrderedDict[Path, ChartTiles] = OrderedDict()
+_open_lock = threading.Lock()
 
 
-def open_tiles(path: str | Path, cache_dir: str | Path) -> ChartTiles:
-    """Tiles of a chart at full size and at each halving, made on first use.
+def _tile_file(source: Path, cache_dir: Path) -> Path:
+    return cache_dir / f"{_source_key(source)}.{'tiles' if np is not None else 'thin-tiles'}"
 
-    They are kept in one file in the app's own cache. The chart is only read.
-    Callers must not run this for the same cache folder at the same time.
-    """
-    source, cache_dir = Path(path).resolve(), Path(cache_dir)
-    key = _source_key(source)
-    destination = cache_dir / f"{key}.{'tiles' if np is not None else 'thin-tiles'}"
-    tiles = _open_tiles.pop(destination, None)
-    if tiles is None or not destination.is_file():
-        tiles = None
-        if destination.is_file():
+
+def ready_tiles(path: str | Path, cache_dir: str | Path, remember: bool = True) -> ChartTiles | None:
+    """Tiles made earlier for this chart, or None if there are none that can be read."""
+    destination = _tile_file(Path(path).resolve(), Path(cache_dir))
+    with _open_lock:
+        tiles = _open_tiles.get(destination)
+        if not destination.is_file():
+            _open_tiles.pop(destination, None)
+            return None
+        if tiles is None:
             try:
                 tiles = ChartTiles(destination)
             except (OSError, ValueError, struct.error):
-                pass  # Damaged; it is made again below.
-        if tiles is None:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            chart, index = inspect_kap(source), {}
-            temporary = destination.with_suffix(".tmp")
-            try:
-                with temporary.open("wb") as handle:
-                    handle.write(_TILE_MAGIC)
+                return None  # Damaged; it is made again.
+        if remember:
+            _open_tiles[destination] = tiles
+            _open_tiles.move_to_end(destination)
+            while len(_open_tiles) > 64:
+                _open_tiles.popitem(last=False)
+        return tiles
 
-                    def emit(level: int, x: int, y: int, payload: bytes) -> None:
-                        index[f"{level}/{x}/{y}"] = (handle.tell(), len(payload))
-                        handle.write(payload)
 
-                    (_averaged_levels if np is not None else _thinned_levels)(chart, source.read_bytes(), emit)
-                    start = handle.tell()
-                    handle.write(json.dumps(index).encode() + struct.pack(">Q", start))
-                _replace(temporary, destination)
-            except BaseException:
-                temporary.unlink(missing_ok=True)
-                raise
-            # Whole-chart image made by versions up to 0.7.7.
-            (cache_dir / f"{key}.png").unlink(missing_ok=True)
-            tiles = ChartTiles(destination)
-    _open_tiles[destination] = tiles
-    while len(_open_tiles) > 64:
-        _open_tiles.popitem(last=False)
+def build_tiles(path: str | Path, cache_dir: str | Path) -> None:
+    """Cut a chart into tiles at full size and at each halving.
+
+    They are kept in one file in the app's own cache. The chart is only read.
+    Callers must not run this for the same chart at the same time.
+    """
+    source, cache_dir = Path(path).resolve(), Path(cache_dir)
+    destination = _tile_file(source, cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    chart, index = inspect_kap(source), {}
+    temporary = destination.with_suffix(".tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(_TILE_MAGIC)
+
+            def emit(level: int, x: int, y: int, payload: bytes) -> None:
+                index[f"{level}/{x}/{y}"] = (handle.tell(), len(payload))
+                handle.write(payload)
+
+            (_averaged_levels if np is not None else _thinned_levels)(chart, source.read_bytes(), emit)
+            start = handle.tell()
+            handle.write(json.dumps(index).encode() + struct.pack(">Q", start))
+        _replace(temporary, destination)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    # Whole-chart image made by versions up to 0.7.7.
+    destination.with_suffix(".png").unlink(missing_ok=True)
+
+
+def open_tiles(path: str | Path, cache_dir: str | Path) -> ChartTiles:
+    """Tiles of a chart, made now if necessary."""
+    tiles = ready_tiles(path, cache_dir)
+    if tiles is None:
+        build_tiles(path, cache_dir)
+        tiles = ready_tiles(path, cache_dir)
+    if tiles is None:
+        raise KapError("Chart tiles could not be read back")
     return tiles
 
 

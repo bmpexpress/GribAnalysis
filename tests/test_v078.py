@@ -242,6 +242,12 @@ class ChartTileTests(test_v077.Base):
         base = f"http://127.0.0.1:{server.server_port}/api/basemap-tile?level=0&x=0&y=0&name="
         try:
             with mock.patch.object(Handler, "log_message"):
+                # The first request starts the work; the page asks again until it is done.
+                for _ in range(300):
+                    with urllib.request.urlopen(base + "test.kap") as response:
+                        if response.status == 200:
+                            break
+                    time.sleep(.1)
                 with urllib.request.urlopen(base + "test.kap") as response:
                     self.assertEqual(response.headers["Content-Type"], "image/png")
                     self.assertEqual(png_pixels(response.read())[:2], (512, 512))
@@ -249,6 +255,7 @@ class ChartTileTests(test_v077.Base):
                     urllib.request.urlopen(base + "..%2Fstate%2Fnightjar.db")
                 caught.exception.close()
         finally:
+            app.charts.stop()
             server.shutdown()
             server.server_close()
 

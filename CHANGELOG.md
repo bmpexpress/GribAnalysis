@@ -1,3 +1,23 @@
+### v0.7.9 - Faster and sharper charts, UKV by area, boat track and score
+#### Charts
+- Sharp tiles nearest the centre of the map load first. Before, a low-detail copy of every chart in view came first.
+- Charts are cut into tiles in up to three low-priority helper processes, so several are prepared at once. Charts on screen come first. Up to 100 others in the analysis area are prepared in the background when the app starts, after a folder is chosen or after the area changes. This stops if less than 3 GB of disk space is free.
+- Progress is shown at the top of the page. A tile that fails is tried three times before a message is shown.
+- Tile size is chosen for a sharper picture. If the memory limit is reached, broad charts lose detail before detailed ones. The limit is now about 190 MB of tiles, up from 160 MB.
+
+#### Forecasts
+- The UKV download covers only the current map view. A note beside the button says so, and gives the estimated size for that view. Only the parts of each file that are needed are requested.
+- GRIB2 packing template 5.2 (complex packing without spatial differencing) is supported.
+
+#### Boat
+- The track received from Expedition is drawn on the map, for the last 6, 24 or 48 hours. The line is broken where no position was received for 15 minutes. It can be turned off in Live Boat Data.
+- The scoring matrix shows agreement along the boat's track below the station agreement. The two are never mixed. One boat reading a minute is used, so that frequent readings do not dominate or slow the page.
+- Connection buttons, status text and raw data buttons are on separate rows.
+
+#### App
+- Reloading the page no longer stops the app. It stops about eight seconds after the last page closes. **Stop app** still stops it at once.
+- Automated tests now cover TCP and log input, waypoint messages over UDP and a simulated eight-hour session.
+
 ### v0.7.8 - Ground wind, chart memory, fixed point forecast and overall agreement
 **Correction to earlier results:** up to v0.7.7 the boat's TWS/TWD, which are relative to the water, were scored against forecast ground wind. Boat scores from those versions should not be relied on. Those readings are kept but are now left out of comparisons.
 

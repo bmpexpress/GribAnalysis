@@ -37,7 +37,7 @@
       south = Math.max(s, view.south), north = Math.min(n, view.north);
     if (!(west < east && south < north)) return [];
     const ratio = chart.width / (e - w) / view.pxPerLon,
-      level = Math.max(0, Math.min(levels(chart) - 1, Math.floor(Math.log2(ratio) + .35) + bias)),
+      level = Math.min(levels(chart) - 1, Math.max(0, Math.floor(Math.log2(ratio) + .1)) + bias),
       span = SIZE * 2 ** level, last = (value, size) => Math.min(Math.ceil(value / span), Math.ceil(size / span)) - 1,
       x1 = last((east - w) / (e - w) * chart.width, chart.width), y1 = last(pixelY(chart, south), chart.height), found = [];
     for (let y = Math.max(0, Math.floor(pixelY(chart, north) / span)); y <= y1; y++)
@@ -50,16 +50,18 @@
   }
 
   /* Tiles to show, broad charts first. Parts hidden under a more detailed chart
-     are left out, and size is reduced if the total would pass the budget. */
+     are left out. If the total would pass the budget, size is reduced for the
+     broadest charts first, so the most detailed ones stay sharp. */
   function plan(charts, view, budgetPixels) {
-    for (let bias = 0; ; bias++) {
+    for (let step = 0; ; step++) {
       const covering = [], groups = [];
       for (let index = charts.length - 1; index >= 0; index--) {
-        groups.unshift(chartTiles(charts[index], view, covering, bias));
+        groups.unshift(chartTiles(charts[index], view, covering,
+          Math.floor(step / charts.length) + (index < step % charts.length ? 1 : 0)));
         covering.push(charts[index].bounds);
       }
       const tiles = groups.flat();
-      if (bias >= 7 || tiles.reduce((sum, item) => sum + item.width * item.height, 0) <= budgetPixels) return tiles;
+      if (!charts.length || step >= 7 * charts.length || tiles.reduce((sum, item) => sum + item.width * item.height, 0) <= budgetPixels) return tiles;
     }
   }
 
@@ -73,6 +75,16 @@
     return null;
   }
 
+  /* Loading order: nearest the centre of the view first, then the smallest tile
+     of each chart, which stands in while others load after a move. */
+  function order(tiles, view) {
+    const lon = (view.west + view.east) / 2, lat = (view.south + view.north) / 2, narrow = Math.cos(lat * Math.PI / 180),
+      far = item => Math.hypot(((lonAt(item.chart, item.left) + lonAt(item.chart, item.right)) / 2 - lon) * narrow,
+        (latAt(item.chart, item.top) + latAt(item.chart, item.bottom)) / 2 - lat);
+    const near = tiles.map(item => [far(item), item]).sort((a, b) => a[0] - b[0]).map(pair => pair[1]);
+    return [...new Map(near.concat([...new Set(near.map(item => item.chart))].map(smallest)).map(item => [item.key, item])).values()];
+  }
+
   const smallest = chart => tile(chart, levels(chart) - 1, 0, 0);
-  return { plan, tile, standIn, smallest, lonAt, latAt, levels };
+  return { plan, order, tile, standIn, smallest, lonAt, latAt, levels };
 });

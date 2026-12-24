@@ -1,3 +1,9 @@
+# v0.7.9 architecture delta
+- New module `chart_tiles.py`: queue and helper processes for chart tiles. `GET /api/basemap-tile` answers 202 while a chart is being prepared, and the page asks again.
+- New endpoints: `GET /api/boat-track?hours=` and `POST /api/page-closed`. `POST /api/ukv` accepts `bounds`. `GET /api/overall-agreement` also returns `boat`.
+- New table `boat_track`: at most one position every 10 seconds, and only when it changes. Older positions come from stored boat readings.
+- `ukv.py` reads files through HTTP range requests (`RemoteFile`): the index, then only the HDF5 chunks that cover the area.
+
 # v0.7.8 architecture delta
 - New endpoints: `GET /api/basemap-tile`, `GET /api/overall-agreement`, `POST /api/grib/remove`. New setting: `station_updates_enabled`.
 - New page modules: `basemap_tiles.js` and `point_chart.js`.

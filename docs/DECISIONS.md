@@ -1,3 +1,10 @@
+# v0.7.9 decisions
+- The UKV download uses the current map view, as decided by the owner. There is no separate area setting.
+- Charts are prepared in separate processes, because Python threads would share one core. They run at low priority and end with the app.
+- The boat's score is kept apart from the station agreement: it covers one moving position, and its number of readings differs.
+- One boat reading a minute is scored: the last in each minute.
+- After a page closes, the app waits eight seconds. A reload or another open tab asks for data within that time and keeps it running.
+
 # v0.7.8 decisions
 - Boat wind is compared as ground wind only. Older water-wind readings are left out, not converted, because their current was not stored.
 - Charts are cut into tiles in Python instead of moving to a native application. Memory is limited in the page.

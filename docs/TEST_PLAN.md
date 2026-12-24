@@ -1,3 +1,14 @@
+# v0.7.9 verification additions
+Automated: `tests/test_v079.py`. Run the suite with and without NumPy. On the laptop:
+1. Start the app with the chart folder set. Check the progress text, and that the charts in view become sharp first.
+2. Move and zoom for several minutes. Check that charts stay sharp, that no area stays blank, and note Chrome's memory.
+3. Open Live Boat Data. Check the three rows of buttons and text.
+4. Set the map to the Solent and download UKV for 12 hours. Check the note, the size estimate and that the forecast covers only that view.
+5. With Expedition connected, check that the track follows the boat, and try each track length.
+6. Open the scoring matrix. Check the boat table, then **Show boat readings**.
+7. Reload the page and wait 15 seconds: the app still works. Close the page and wait 15 seconds: the app has stopped.
+8. Still to do from v0.7.8: TCP or log input, waypoint messages, and a session of several hours.
+
 # v0.7.8 verification additions
 1. With Expedition connected, compare Ground wind with Expedition's GWD and GWS, and check that the boat symbol points along the heading.
 2. Leave it running for 10 minutes and check that Gust is the highest ground wind seen.

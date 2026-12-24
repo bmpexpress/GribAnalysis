@@ -5,8 +5,8 @@ produced by slower pure-Python code.  ``inspect_file`` reads metadata only: the
 values of each field are decoded when they are first needed.
 
 The decoder deliberately supports a bounded subset: edition 2, regular latitude/
-longitude grids (template 3.0), simple packing (5.0), complex packing with spatial
-differencing (5.3), and IEEE float data (5.4). Unsupported fields remain visible
+longitude grids (template 3.0), simple packing (5.0), complex packing (5.2), complex
+packing with spatial differencing (5.3), and IEEE float data (5.4). Unsupported fields remain visible
 in the inventory with a precise reason; they never crash the process.
 """
 from __future__ import annotations
@@ -827,18 +827,22 @@ def _unpack_bits(data, starts, widths):
 
 
 def _complex_header(template: bytes, payload: bytes) -> dict:
-    order, size = template[47], template[48]
-    if order not in (1, 2):
-        raise UnsupportedGribError(f"Spatial differencing order {order} is unsupported")
-    if not size or len(payload) < (order + 1) * size:
-        raise GribError("Spatial differencing descriptors are missing")
-    descriptors = [_signed_magnitude(payload, i * size, size) for i in range(order + 1)]
+    if _u(template, 9, 2) == 2:  # The same packing without spatial differencing.
+        order = size = 0
+        descriptors = [0]
+    else:
+        order, size = template[47], template[48]
+        if order not in (1, 2):
+            raise UnsupportedGribError(f"Spatial differencing order {order} is unsupported")
+        if not size or len(payload) < (order + 1) * size:
+            raise GribError("Spatial differencing descriptors are missing")
+        descriptors = [_signed_magnitude(payload, i * size, size) for i in range(order + 1)]
     return {"ref_bits": template[19], "missing": template[22], "groups": _u(template, 31, 4),
             "width_ref": template[35], "width_bits": template[36],
             "length_ref": _u(template, 37, 4), "length_inc": template[41],
             "last_length": _u(template, 42, 4), "length_bits": template[46],
             "order": order, "initial": descriptors[:-1], "min_diff": descriptors[-1],
-            "body": payload[(order + 1) * size:]}
+            "body": payload[(order + 1) * size:] if order else payload}
 
 
 def _complex_codes_numpy(template: bytes, payload: bytes, count: int):
@@ -891,7 +895,9 @@ def _complex_codes_numpy(template: bytes, payload: bytes, count: int):
     # The first ``order`` packed values are placeholders for the stored originals.
     order, initial = h["order"], h["initial"]
     steps = present + h["min_diff"]
-    if order == 1:
+    if order == 0:
+        rebuilt = steps
+    elif order == 1:
         steps[:1] = initial[:1]
         rebuilt = np.cumsum(steps)
     else:
@@ -935,7 +941,9 @@ def _complex_codes_python(template: bytes, payload: bytes, count: int) -> list[i
             if absent and (code if width else ref) in absent:
                 output.append(None)
                 continue
-            if seen < order:
+            if not order:
+                value = ref + code
+            elif seen < order:
                 value = initial[seen]
             elif order == 1:
                 value = last + ref + code + min_diff
@@ -975,7 +983,7 @@ def _simple_codes_numpy(template: bytes, payload: bytes, count: int):
 def _field_codes(section5: bytes, section6: bytes | None, section7: bytes, point_count: int):
     """(integers, missing mask or None, reference, binary scale, decimal scale)."""
     count, payload = _u(section5, 5, 4), section7[5:]
-    if _u(section5, 9, 2) == 3:
+    if _u(section5, 9, 2) in (2, 3):
         codes, missing = _complex_codes_numpy(section5, payload, count)
     else:
         codes, missing = _simple_codes_numpy(section5, payload, count), None
@@ -1007,7 +1015,7 @@ def _apply_bitmap(values: list[float], section6: bytes | None, point_count: int)
 def _check_supported(section5: bytes, section6: bytes | None) -> None:
     """Raise the reason a field cannot be decoded, from its headers alone."""
     template = _u(section5, 9, 2)
-    if template not in (0, 3, 4):
+    if template not in (0, 2, 3, 4):
         raise UnsupportedGribError(f"Data representation template 5.{template} is unsupported")
     if template == 3 and section5[47] not in (1, 2):
         raise UnsupportedGribError(f"Spatial differencing order {section5[47]} is unsupported")
@@ -1020,7 +1028,7 @@ def _check_supported(section5: bytes, section6: bytes | None) -> None:
 def _decode_field(section5: bytes, section6: bytes | None, section7: bytes, point_count: int) -> tuple[int, array]:
     value_count, template_number = _u(section5, 5, 4), _u(section5, 9, 2)
     _check_supported(section5, section6)
-    if np is not None and template_number in (0, 3):
+    if np is not None and template_number in (0, 2, 3):
         codes, missing, reference, scale2, scale10 = _field_codes(section5, section6, section7, point_count)
         values = ((reference + codes * scale2) * scale10).astype(np.float32)
         if missing is not None:
@@ -1029,7 +1037,7 @@ def _decode_field(section5: bytes, section6: bytes | None, section7: bytes, poin
     payload = section7[5:]
     if template_number == 0:
         values = _decode_simple(section5, payload, value_count)
-    elif template_number == 3:
+    elif template_number in (2, 3):
         values = _decode_complex_spatial(section5, payload, value_count)
     else:
         values = _decode_ieee(section5, payload, value_count)
