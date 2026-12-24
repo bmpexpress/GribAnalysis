@@ -7,9 +7,14 @@ Updated 23 December 2026 after the laptop test of v0.7.8. All 13 checks that wer
 - **Live Boat Data buttons are untidy:** the buttons and the message count run together. Put the connection buttons on one row, the status on its own line and the raw data buttons on another row.
 
 ## Requested changes
-- **UKV download area:** let the user select the area, to limit data use. Each hourly file is now downloaded whole: about 2.0 MB an hour for wind, or about 51 MB for 24 hours. The files are stored in blocks of 128 x 128 points, so it should be possible to request only the blocks needed. This is not yet tested.
+- **UKV download area:** download only the area shown in the current map view, as decided by the owner, and say so beside the download button. A UKV forecast then has no values outside that view, so stations and boat positions outside it are not compared; the note must say this too. Each hourly file is now downloaded whole: about 51 MB for 24 hours of wind. A test on 24 December read only the blocks needed from one wind speed file and gave identical values: 278 KB for the Solent and 474 KB for the Channel, instead of 1,130 KB.
 - **Boat track:** draw a line on the map showing the track received from Expedition.
 - **Boat track scoring:** score the track against the wind models with the same matrix as the weather stations. The comparison already uses the boat's position at each reading when the boat is selected on the map, up to 48 hours back. Make this easy to find, and show it beside the overall station agreement without mixing the two.
+
+## Also planned for v0.7.9
+- **Reloading the page stops the app:** wait a few seconds before stopping, and carry on if the page comes back. Closing the page still stops the app.
+- **GRIB2 packing template 5.2:** close to template 5.3, which is already supported.
+- **TCP and log input, waypoint messages and long sessions:** add automated tests with simulated data. A check with real Expedition data is still needed.
 
 ## Memory measurements
 Measured in a Linux container with 12 test charts of 4096 x 4096 pixels, not on the Surface:
